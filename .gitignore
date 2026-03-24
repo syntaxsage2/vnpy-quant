@@ -28,7 +28,6 @@ scripts/inspect_data.py
 
 # vnpy upstream (we only keep our scripts)
 vnpy/
-docs/
 tests/
 examples/
 .github/

@@ -132,6 +132,11 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Optional tag appended to output directory (e.g. 'v4a' -> compare_v4a/).",
     )
+    parser.add_argument(
+        "--trade-on-signal-bar",
+        action="store_true",
+        help="Match orders on the signal bar itself. Use when signal datetime already represents execution day.",
+    )
     return parser.parse_args()
 
 
@@ -320,6 +325,7 @@ def build_tradability_table(
 def main() -> None:
     """Load signal parquet and run backtesting."""
     args = parse_args()
+    trade_on_signal_bar: bool = args.trade_on_signal_bar or args.signal_name.endswith("_v4a")
     output_dir: Path = args.output_dir
     if args.output_tag:
         output_dir = output_dir / f"compare_{args.output_tag}"
@@ -388,8 +394,10 @@ def main() -> None:
             "min_volume": args.min_volume,
             "price_add": args.price_add,
             "tradability_table": tradability_table,
+            "execution_price_mode": "open" if trade_on_signal_bar else "close",
         },
         signal_df,
+        trade_on_signal_bar=trade_on_signal_bar,
     )
     engine.load_data()
     engine.run_backtesting()

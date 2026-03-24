@@ -18,16 +18,17 @@ build/
 *.swo
 
 # OS
-Thumbs.db
+Thumbbs.db
 .DS_Store
 
 # Temp
 *.tmp
 data_inspect.txt
 scripts/inspect_data.py
+.paper_trade_test_runs/
 
-# vnpy upstream (we only keep our scripts)
+# vnpy upstream (we only keep our customized strategy files)
 vnpy/
-tests/
+!vnpy/alpha/strategy/strategies/top_n_signal_strategy.py
 examples/
 .github/

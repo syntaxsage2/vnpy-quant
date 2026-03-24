@@ -347,6 +347,39 @@ def shift_signal_to_t1(
     return shifted
 
 
+def shift_actions_to_t1(
+    actions_df: pl.DataFrame,
+    trading_cal: list,
+) -> pl.DataFrame:
+    """Shift operator-facing rebalance actions from observation day T to execution day T+1."""
+    unique_dates = sorted(actions_df["date"].unique().to_list())
+    mapping_rows = []
+    for dt in unique_dates:
+        t1 = next_trading_day(trading_cal, dt)
+        if t1 is None:
+            print(f"[warn] no T+1 trading day found for {dt}, keeping original action date")
+            mapping_rows.append({"observation_date": dt, "date": dt})
+        else:
+            mapping_rows.append({"observation_date": dt, "date": t1})
+
+    mapping_df = pl.DataFrame(mapping_rows).with_columns(
+        pl.col("observation_date").cast(pl.Date),
+        pl.col("date").cast(pl.Date),
+    )
+
+    shifted = (
+        actions_df.rename({"date": "observation_date"})
+        .join(mapping_df, on="observation_date", how="left")
+        .with_columns(pl.col("date").fill_null(pl.col("observation_date")))
+    )
+    ordered_cols = [
+        "date",
+        "observation_date",
+        *[col for col in actions_df.columns if col != "date"],
+    ]
+    return shifted.select(ordered_cols).sort(["date", "action", "rank"])
+
+
 def save_outputs(
     signal_df: pl.DataFrame,
     actions_df: pl.DataFrame,
@@ -421,6 +454,7 @@ def main() -> None:
         print("[t1-shift] building trading calendar ...")
         trading_cal = build_trading_calendar(STOCK_PATH)
         signal_df = shift_signal_to_t1(signal_df, trading_cal)
+        actions_df = shift_actions_to_t1(actions_df, trading_cal)
         print(f"[t1-shift] shifted {signal_df['datetime'].n_unique()} signal dates to T+1")
 
     save_outputs(

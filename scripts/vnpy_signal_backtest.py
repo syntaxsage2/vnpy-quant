@@ -5,9 +5,10 @@ Run a minimal vn.py alpha backtest on generated signal parquet files.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, date, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -125,6 +126,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Skip syncing missing daily bar parquet files from data/stock_daily.parquet.",
     )
+    parser.add_argument(
+        "--output-tag",
+        type=str,
+        default="",
+        help="Optional tag appended to output directory (e.g. 'v4a' -> compare_v4a/).",
+    )
     return parser.parse_args()
 
 
@@ -214,6 +221,8 @@ def sync_daily_bars(
                 "close",
                 "vol",
                 "amount",
+                "up_limit",
+                "down_limit",
             ]
         )
         .collect()
@@ -245,6 +254,8 @@ def sync_daily_bars(
             "turnover",
             "open_interest",
             "vt_symbol",
+            "up_limit",
+            "down_limit",
         ]
     )
 
@@ -268,10 +279,50 @@ def to_jsonable(value):
     return value
 
 
+def build_tradability_table(
+    stock_path: Path,
+    vt_symbols: list[str],
+    start: datetime,
+    end: datetime,
+) -> dict[tuple[date, str], dict[str, float]]:
+    """Build a (date, vt_symbol) -> {up_limit, down_limit, open} lookup table."""
+    ts_codes = [vt_symbol_to_ts_code(vs) for vs in vt_symbols]
+    df: pl.DataFrame = (
+        pl.scan_parquet(stock_path)
+        .filter(pl.col("ts_code").is_in(ts_codes))
+        .filter(pl.col("trade_date") >= start)
+        .filter(pl.col("trade_date") <= end)
+        .select(["ts_code", "trade_date", "open", "up_limit", "down_limit"])
+        .collect()
+    )
+
+    # Map ts_code -> vt_symbol
+    ts_to_vt = {}
+    for vs in vt_symbols:
+        ts_to_vt[vt_symbol_to_ts_code(vs)] = vs
+
+    table: dict[tuple[date, str], dict[str, float]] = {}
+    for row in df.iter_rows(named=True):
+        td = row["trade_date"]
+        d = td.date() if hasattr(td, "date") else td
+        vt = ts_to_vt.get(row["ts_code"])
+        if vt:
+            table[(d, vt)] = {
+                "up_limit": float(row["up_limit"]) if row["up_limit"] is not None else 0.0,
+                "down_limit": float(row["down_limit"]) if row["down_limit"] is not None else 0.0,
+                "open": float(row["open"]) if row["open"] is not None else 0.0,
+            }
+
+    print(f"[tradability] built lookup table: {len(table)} entries for {len(vt_symbols)} symbols")
+    return table
+
+
 def main() -> None:
     """Load signal parquet and run backtesting."""
     args = parse_args()
     output_dir: Path = args.output_dir
+    if args.output_tag:
+        output_dir = output_dir / f"compare_{args.output_tag}"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     lab: AlphaLab = AlphaLab(str(args.lab_dir))
@@ -313,6 +364,14 @@ def main() -> None:
             end=end,
         )
 
+    # Build tradability lookup table
+    tradability_table = build_tradability_table(
+        stock_path=args.stock_path,
+        vt_symbols=vt_symbols,
+        start=start,
+        end=end,
+    )
+
     engine: BacktestingEngine = BacktestingEngine(lab)
     engine.set_parameters(
         vt_symbols=vt_symbols,
@@ -328,6 +387,7 @@ def main() -> None:
             "cash_ratio": args.cash_ratio,
             "min_volume": args.min_volume,
             "price_add": args.price_add,
+            "tradability_table": tradability_table,
         },
         signal_df,
     )
@@ -351,6 +411,28 @@ def main() -> None:
             ensure_ascii=False,
         )
     print(f"[save] statistics: {stats_path}")
+
+    # Extract and save rebalance diagnostics
+    strategy = engine.strategy
+    diagnostics = getattr(strategy, "rebalance_diagnostics", [])
+    if diagnostics:
+        diag_path: Path = output_dir / f"{args.signal_name}_rebalance_diagnostics.csv"
+        fieldnames = list(diagnostics[0].keys())
+        with open(diag_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(diagnostics)
+        print(f"[save] diagnostics: {diag_path}")
+        print("\n=== Rebalance Diagnostics ===")
+        for diag in diagnostics:
+            print(
+                f"  {diag['date']}  target={diag['target_count']}  "
+                f"buy_ok={diag['buy_ok']}  buy_limit_up={diag['buy_limit_up']}  "
+                f"buy_suspended={diag['buy_suspended']}  "
+                f"sell_ok={diag['sell_ok']}  sell_limit_down={diag['sell_limit_down']}  "
+                f"sell_suspended={diag['sell_suspended']}  "
+                f"holdings={diag['actual_holdings']}  cash_pct={diag['cash_ratio_est']:.1%}"
+            )
 
 
 if __name__ == "__main__":

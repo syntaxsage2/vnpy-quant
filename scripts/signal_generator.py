@@ -26,6 +26,7 @@ LAB_DIR: Path = ROOT_DIR / "research_lab"
 OUTPUT_DIR: Path = ROOT_DIR / "research_lab" / "ml_output_v5"
 FACTOR_CACHE_PATH: Path = OUTPUT_DIR / "factor_table_v5.parquet"
 DEFAULT_MODEL_PATH: Path = OUTPUT_DIR / "lgbm_best_v5.txt"
+STOCK_PATH: Path = ROOT_DIR / "data" / "stock_daily.parquet"
 
 
 def parse_args() -> argparse.Namespace:
@@ -92,6 +93,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Rebuild factor table from raw data instead of reusing factor cache.",
     )
+    parser.add_argument(
+        "--no-t1-shift",
+        action="store_true",
+        help="Disable T+1 execution shift (keep signal datetime on observation day T).",
+    )
     return parser.parse_args()
 
 
@@ -156,6 +162,32 @@ def ts_code_to_vt_symbol(ts_code: str) -> str:
     if ts_code.endswith(".BJ"):
         return ts_code[:-3] + ".BSE"
     raise ValueError(f"Unsupported ts_code suffix: {ts_code}")
+
+
+def build_trading_calendar(stock_path: Path) -> list:
+    """Extract sorted unique trading dates from stock_daily.parquet."""
+    dates = (
+        pl.scan_parquet(stock_path)
+        .select(pl.col("trade_date").cast(pl.Date))
+        .unique()
+        .sort("trade_date")
+        .collect()
+    )["trade_date"].to_list()
+    return dates
+
+
+def next_trading_day(cal: list, d) -> object | None:
+    """Return the next trading day after d, or None if not found."""
+    from bisect import bisect_right
+    import datetime as _dt
+
+    if hasattr(d, "date"):
+        d = d.date()
+    if isinstance(d, _dt.datetime):
+        d = d.date()
+
+    idx = bisect_right(cal, d)
+    return cal[idx] if idx < len(cal) else None
 
 
 def get_rebalance_dates(df: pl.DataFrame, freq: str) -> list:
@@ -284,6 +316,37 @@ def build_signal_outputs(
     return signal_df, actions_df
 
 
+def shift_signal_to_t1(
+    signal_df: pl.DataFrame,
+    trading_cal: list,
+) -> pl.DataFrame:
+    """Shift signal datetime from observation day T to execution day T+1."""
+    import datetime as _dt
+
+    unique_dts = sorted(signal_df["datetime"].unique().to_list())
+    mapping_rows = []
+    for dt in unique_dts:
+        t1 = next_trading_day(trading_cal, dt)
+        if t1 is None:
+            print(f"[warn] no T+1 trading day found for {dt}, keeping original")
+            mapping_rows.append({"orig_dt": dt, "exec_dt": dt})
+        else:
+            exec_dt = _dt.datetime.combine(t1, _dt.time())
+            mapping_rows.append({"orig_dt": dt, "exec_dt": exec_dt})
+
+    mapping_df = pl.DataFrame(mapping_rows).with_columns(
+        pl.col("orig_dt").cast(pl.Datetime("ns")),
+        pl.col("exec_dt").cast(pl.Datetime("ns")),
+    )
+
+    shifted = (
+        signal_df.join(mapping_df, left_on="datetime", right_on="orig_dt", how="left")
+        .drop("datetime")
+        .rename({"exec_dt": "datetime"})
+    )
+    return shifted
+
+
 def save_outputs(
     signal_df: pl.DataFrame,
     actions_df: pl.DataFrame,
@@ -352,6 +415,14 @@ def main() -> None:
         rebalance_dates=rebalance_dates,
         top_n=args.top_n,
     )
+
+    # T+1 execution shift
+    if not args.no_t1_shift:
+        print("[t1-shift] building trading calendar ...")
+        trading_cal = build_trading_calendar(STOCK_PATH)
+        signal_df = shift_signal_to_t1(signal_df, trading_cal)
+        print(f"[t1-shift] shifted {signal_df['datetime'].n_unique()} signal dates to T+1")
+
     save_outputs(
         signal_df=signal_df,
         actions_df=actions_df,

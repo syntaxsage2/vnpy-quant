@@ -1,0 +1,34 @@
+# Data files (too large for git)
+data/
+research_lab/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Temp
+*.tmp
+data_inspect.txt
+scripts/inspect_data.py
+
+# vnpy upstream (we only keep our scripts)
+vnpy/
+docs/
+tests/
+examples/
+.github/

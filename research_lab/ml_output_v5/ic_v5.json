@@ -1,0 +1,142 @@
+{
+  "momentum_20_rank": {
+    "mean_ic": -0.0572,
+    "ic_ir": -0.5147,
+    "pct_pos": 0.3229
+  },
+  "momentum_5_rank": {
+    "mean_ic": -0.0368,
+    "ic_ir": -0.398,
+    "pct_pos": 0.3543
+  },
+  "momentum_60_rank": {
+    "mean_ic": -0.0494,
+    "ic_ir": -0.3865,
+    "pct_pos": 0.3485
+  },
+  "volatility_20_rank": {
+    "mean_ic": -0.0876,
+    "ic_ir": -0.7024,
+    "pct_pos": 0.242
+  },
+  "turnover_mean_rank": {
+    "mean_ic": -0.0578,
+    "ic_ir": -0.5513,
+    "pct_pos": 0.2932
+  },
+  "vol_price_div_rank": {
+    "mean_ic": 0.0547,
+    "ic_ir": 0.786,
+    "pct_pos": 0.7813
+  },
+  "amplitude_20_rank": {
+    "mean_ic": -0.0897,
+    "ic_ir": -0.6832,
+    "pct_pos": 0.2568
+  },
+  "close_ma_bias_rank": {
+    "mean_ic": -0.0555,
+    "ic_ir": -0.5155,
+    "pct_pos": 0.3125
+  },
+  "volume_change_rank": {
+    "mean_ic": -0.0263,
+    "ic_ir": -0.4065,
+    "pct_pos": 0.3363
+  },
+  "upper_shadow_rank": {
+    "mean_ic": -0.0006,
+    "ic_ir": -0.01,
+    "pct_pos": 0.4939
+  },
+  "return_skew_rank": {
+    "mean_ic": -0.0504,
+    "ic_ir": -0.6482,
+    "pct_pos": 0.247
+  },
+  "rsi_14_rank": {
+    "mean_ic": -0.0434,
+    "ic_ir": -0.4328,
+    "pct_pos": 0.3431
+  },
+  "atr_20_rank": {
+    "mean_ic": -0.0819,
+    "ic_ir": -0.6029,
+    "pct_pos": 0.2676
+  },
+  "amihud_20_rank": {
+    "mean_ic": 0.0616,
+    "ic_ir": 0.5888,
+    "pct_pos": 0.7319
+  },
+  "downside_vol_rank": {
+    "mean_ic": -0.0531,
+    "ic_ir": -0.3967,
+    "pct_pos": 0.3157
+  },
+  "gap_ratio_rank": {
+    "mean_ic": 0.0218,
+    "ic_ir": 0.404,
+    "pct_pos": 0.678
+  },
+  "price_accel_rank": {
+    "mean_ic": -0.0163,
+    "ic_ir": -0.208,
+    "pct_pos": 0.4167
+  },
+  "vol_ratio_5_20_rank": {
+    "mean_ic": -0.0292,
+    "ic_ir": -0.4412,
+    "pct_pos": 0.326
+  },
+  "lower_shadow_rank": {
+    "mean_ic": 0.003,
+    "ic_ir": 0.0518,
+    "pct_pos": 0.5352
+  },
+  "risk_adj_mom_20_rank": {
+    "mean_ic": -0.0473,
+    "ic_ir": -0.4512,
+    "pct_pos": 0.3372
+  },
+  "turn_rate_ma20_rank": {
+    "mean_ic": -0.095,
+    "ic_ir": -0.8369,
+    "pct_pos": 0.1962
+  },
+  "pe_change_20_rank": {
+    "mean_ic": -0.0232,
+    "ic_ir": -0.3185,
+    "pct_pos": 0.3758
+  },
+  "turn_rate_change_rank": {
+    "mean_ic": -0.0256,
+    "ic_ir": -0.3929,
+    "pct_pos": 0.3417
+  },
+  "ln_total_mv_rank": {
+    "mean_ic": -0.0446,
+    "ic_ir": -0.3117,
+    "pct_pos": 0.3592
+  },
+  "analyst_coverage_3m_rank": {
+    "mean_ic": 0.0359,
+    "ic_ir": 0.2995,
+    "pct_pos": 0.5761
+  },
+  "consensus_eps_3m_rank": {
+    "mean_ic": 0.0338,
+    "ic_ir": 0.2862,
+    "pct_pos": 0.5707
+  },
+  "avg_rating_3m_rank": {
+    "mean_ic": 0.034,
+    "ic_ir": 0.3567,
+    "pct_pos": 0.6304
+  },
+  "value_score_rank": {
+    "mean_ic": 0.0479,
+    "ic_ir": 0.4404,
+    "pct_pos": 0.6739
+  }
+}

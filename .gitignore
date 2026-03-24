@@ -1,6 +1,14 @@
 # Data files (too large for git)
 data/
 research_lab/
+# But track small model outputs needed for paper trading
+!research_lab/ml_output_v5/lgbm_best_v5.txt
+!research_lab/ml_output_v5/*_rebalance.csv
+!research_lab/ml_output_v5/*_latest.csv
+!research_lab/ml_output_v5/*_summary.json
+!research_lab/ml_output_v5/*_stats.json
+!research_lab/ml_output_v5/bt_*.json
+!research_lab/ml_output_v5/ic_v5.json
 
 # Python
 __pycache__/

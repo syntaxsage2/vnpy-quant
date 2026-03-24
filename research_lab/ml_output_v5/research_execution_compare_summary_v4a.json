@@ -1,0 +1,13 @@
+{
+  "research_cum_return": 0.252,
+  "actual_basket_cum_return": 0.188423,
+  "vnpy_baseline_cum_return": 0.209698,
+  "vnpy_no_commission_cum_return": 0.226827,
+  "vnpy_fullcash_commission_cum_return": 0.219783,
+  "vnpy_frictionless_cum_return": 0.237757,
+  "vnpy_v4a_cum_return": 0.150398,
+  "research_to_market_path_drag": 0.063577,
+  "market_path_to_v4a_execution_drag": 0.038026,
+  "research_to_v4a_total_drag": 0.101602,
+  "v4a_total_drag_vs_baseline": 0.059301
+}

@@ -34,6 +34,15 @@ Thumbbs.db
 data_inspect.txt
 scripts/inspect_data.py
 .paper_trade_test_runs/
+.tushare_updater_test_runs/
+.pytest_tmp/
+.pytest_tmp*/
+.pytest_tmp_run/
+.pytest_tushare_tmp/
+tmp_pytest_phase5/
+tmp_pytest_phase5_one/
+tmp_pytest_phase5_two/
+pytest-cache-files-*/
 
 # vnpy upstream (we only keep our customized strategy files)
 vnpy/

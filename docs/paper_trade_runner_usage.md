@@ -17,7 +17,7 @@
 
 - 防止同一天重复执行
 - 把开盘和收盘流程收敛成一个入口
-- 便于后续接 Windows 任务计划程序
+- 便于后续接定时调度器（Windows Task Scheduler / macOS launchd / Linux cron）
 
 ## 2. 当前支持的 phase
 
@@ -82,23 +82,31 @@ python scripts/paper_trade_runner.py --signal-name v5_top30_monthly_v4a --phase 
 
 ## 4. 建议调度方式
 
-Windows 上建议用“任务计划程序”，而不是 PM2。
+Windows 上建议用“任务计划程序”，macOS 上建议用 `launchd`，Linux 上建议用 `cron` 或 systemd timer。
 
-推荐先用两个任务：
+当前月频策略，至少要分成两类任务：
 
-1. `09:35`
+1. **执行日开盘后**
 
 ```bash
 python scripts/paper_trade_runner.py --signal-name v5_top30_monthly_v4a --phase execute
 ```
 
-2. `15:30`
+建议时间：`09:35`
+
+2. **每个交易日收盘后**
 
 ```bash
 python scripts/paper_trade_runner.py --signal-name v5_top30_monthly_v4a --phase close
 ```
 
-这样已经足够覆盖当前月频策略。
+建议时间：`15:30` 以后
+
+另外要注意：
+
+- `close` 和 `execute` 是两次独立调度，不是一次调用里一起完成
+- 调仓观察日如果要生成新的 `rebalance.csv`，必须先完成上游 `tushare_daily_updater.py -> factor_pipeline_v5.py -> signal_generator.py`
+- `close` 阶段里的 `prepare` 只会消费已经存在的未来执行日 `rebalance.csv`
 
 ## 5. 为什么只需要挂 runner
 
@@ -111,13 +119,18 @@ python scripts/paper_trade_runner.py --signal-name v5_top30_monthly_v4a --phase 
 - 今天收盘后是不是已经盯市过
 - 当前是否出现新的未来调仓日，需要提前准备
 
-所以后续正式自动化时，外部只需要定时调用一个脚本：
+所以后续正式自动化时，调度器只需要定时调用一个入口脚本：
 
 `scripts/paper_trade_runner.py`
 
+但调度器仍然需要在**不同时间**调用不同 phase：
+
+- 开盘后：`--phase execute`
+- 收盘后：`--phase close`
+
 ## 6. 当前限制
 
-当前 runner 已经能把 Phase 5 最小闭环跑通，但还要注意两点：
+当前 runner 已经能把 Phase 5 最小闭环跑通，但还要注意三点：
 
 1. 上游数据更新和信号生成仍然要先保证产出
 
@@ -131,3 +144,11 @@ python scripts/paper_trade_runner.py --signal-name v5_top30_monthly_v4a --phase 
 - 收盘只是更新净值和写 journal
 
 这是正常现象，不是 runner 没工作。
+
+3. `runner` 本身不解决数据时点问题
+
+- `T 日收盘后更新`
+- `T 日 close phase`
+- `T+1 开盘 execute`
+
+这三步需要分别调度，不能混成“收盘后跑一次就结束”。

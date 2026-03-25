@@ -31,12 +31,13 @@ import time
 warnings.filterwarnings("ignore")
 
 # ====================== 配置 ======================
-DATA_DIR = Path("e:/15py/vnpy/data")
+ROOT_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = ROOT_DIR / "data"
 STOCK_PATH = DATA_DIR / "stock_daily.parquet"
 CSI1000_PATH = DATA_DIR / "index_daily" / "000852.SH.parquet"
 INDUSTRY_PATH = DATA_DIR / "ci_l1_daily.parquet"
 REPORT_PATH = DATA_DIR / "report_rc_daily.parquet"
-OUTPUT_DIR = Path("e:/15py/vnpy/research_lab/ml_output_v5")
+OUTPUT_DIR = ROOT_DIR / "research_lab" / "ml_output_v5"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 WIN_5, WIN_10, WIN_20, WIN_60 = 5, 10, 20, 60

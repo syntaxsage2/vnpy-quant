@@ -29,18 +29,13 @@ scripts/
 ├── paper_trade_mark_to_market.py # 模拟盘: 收盘估值
 ├── paper_trade_reconcile.py     # 模拟盘: 对账日志
 ├── paper_trade_runner.py        # 模拟盘: 统一调度入口
-│
-├── download_csi1000.py          # 数据下载: BaoStock
-├── download_enhanced.py         # 数据下载: BaoStock 增强版
-└── factor_pipeline_v{1,2,3,4}.py # 历史版本 (仅参考)
 
 tests/
 ├── test_paper_trade_prepare.py
 ├── test_paper_trade_execute.py
 ├── test_paper_trade_mark_to_market.py
 ├── test_paper_trade_reconcile.py
-├── test_paper_trading_workflow.py
-└── test_alpha101.py             # Alpha101 因子引擎 (99个因子)
+└── test_paper_trading_workflow.py
 
 docs/
 ├── paper_trade_runner_usage.md  # Runner 使用说明

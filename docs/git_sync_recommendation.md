@@ -18,8 +18,6 @@
 9. `docs/paper_trade_runner_usage.md`
 10. `docs/index.rst`
 11. `.gitignore`
-12. `pyproject.toml`
-13. `install_osx.sh`
 
 ## 2. 当前不建议直接上传的文件
 
@@ -54,9 +52,8 @@
 
 包含：
 
-1. `pyproject.toml`
-2. `install_osx.sh`
-3. 其他安装脚本
+1. 本仓库自定义的环境说明
+2. 必要的本地部署脚本
 
 ## 4. 一句话建议
 

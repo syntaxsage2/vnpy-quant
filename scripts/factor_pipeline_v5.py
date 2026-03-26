@@ -756,9 +756,10 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
 def main():
     t0 = time.time()
     print("=" * 68)
-    print("  Factor Pipeline v5 (Robust Fix + Alpha Upgrade)")
+    print("  Factor Pipeline v5.1 (Bug Fix: factor before universe filter)")
     print("  Phase 1: pct_chg returns, TTM lag, tx costs, extended train")
     print("  Phase 2: Value PCA, analyst factors, risk-adj momentum")
+    print("  FIX: compute factors on ALL stocks first, then filter universe")
     print("=" * 68)
 
     # 1-2. Universe & Industry
@@ -776,24 +777,24 @@ def main():
     print("\n[4/9] Load stock data (pct_chg based returns)")
     df = load_stock_data()
 
-    # 5. Assemble
-    print("\n[5/9] Assemble (universe + industry + analyst)")
-    df = assemble_data(df, universe, ind_map, analyst)
-
-    # 6. Factors
-    print("\n[6/9] Compute 30 factors")
+    # 5. Factors — 在全量数据上计算, 保证 shift()/rolling 连续性
+    print("\n[5/9] Compute 30 factors (on ALL stocks for continuity)")
     df = compute_factors(df)
 
-    # 6b. Value PCA
-    print("\n[6b/9] Value PCA (EP+SP+BP → value_score)")
+    # 5b. Value PCA
+    print("\n[5b/9] Value PCA (EP+SP+BP → value_score)")
     df = add_value_pca(df)
+
+    # 6. Assemble — 此时才过滤到中证1000 + 合并行业/分析师
+    print("\n[6/9] Assemble (universe + industry + analyst)")
+    df = assemble_data(df, universe, ind_map, analyst)
 
     # Update factor list with value_score
     all_factors_with_pca = [f for f in ALL_FACTORS if f not in ("ep_ttm", "bp", "sp_ttm")]
     all_factors_with_pca.append("value_score")
 
-    # 7. Rank
-    print("\n[7/9] Cross-sectional rank")
+    # 7. Rank — 在 CSI1000 截面内做 rank
+    print("\n[7/9] Cross-sectional rank (within CSI1000)")
     df = cross_sectional_rank(df, all_factors_with_pca)
 
     # 8. Labels
@@ -828,10 +829,11 @@ def main():
 
     elapsed = time.time() - t0
     print(f"\n{'='*68}")
-    print(f"  v5 done! {elapsed:.0f}s, model={model_name}")
+    print(f"  v5.1 done! {elapsed:.0f}s, model={model_name}")
     print(f"  output: {OUTPUT_DIR}")
     print(f"  factors: {len(kept)} (w/ PCA value_score + analyst + risk_adj_mom)")
     print(f"  TTM lag: {TTM_LAG}d, cost: {COST_BPS}bps/side")
+    print(f"  FIX: factors computed on ALL stocks before universe filter")
     print(f"{'='*68}")
 
 

@@ -1,6 +1,9 @@
 # Data files (too large for git)
 data/
 research_lab/
+archive/
+source/
+logs/
 # But track small model outputs needed for paper trading
 !research_lab/ml_output_v5/lgbm_best_v5.txt
 !research_lab/ml_output_v5/*_rebalance.csv
@@ -35,17 +38,11 @@ data_inspect.txt
 scripts/inspect_data.py
 .paper_trade_test_runs/
 .tushare_updater_test_runs/
-.pytest_tmp/
-.pytest_tmp*/
-.pytest_tmp_run/
-.pytest_tushare_tmp/
-tmp_pytest_phase5/
-tmp_pytest_phase5_one/
-tmp_pytest_phase5_two/
-pytest-cache-files-*/
+docs/tushare.md
 
 # vnpy upstream (we only keep our customized strategy files)
 vnpy/
 !vnpy/alpha/strategy/strategies/top_n_signal_strategy.py
 examples/
 .github/
+.venv/

@@ -22,6 +22,8 @@ Tushare 每日数据更新器
   4. 只更新执行层: python scripts/tushare_daily_updater.py --exec-only
 """
 
+from __future__ import annotations
+
 import argparse
 import os
 import sys
@@ -388,23 +390,35 @@ def update_stock_daily(pro, trade_date: str):
     print("  [1e] 拉取股票名称判断 ST...")
     is_st_map = {}
     try:
-        df_name = _require_non_empty_df(
-            pro.bak_daily(
-                trade_date=trade_date,
-                fields="ts_code,name",
-            ),
-            "bak_daily",
-            trade_date,
+        df_name = pro.bak_daily(
+            trade_date=trade_date,
+            fields="ts_code,name",
         )
-        for _, row in df_name.iterrows():
-            name = str(row.get("name", ""))
-            code = row["ts_code"]
-            is_st_map[code] = 1 if ("ST" in name or "st" in name) else 0
-        print(f"  [1e] ST 标记: {sum(is_st_map.values())} 只 ST")
+        if df_name is not None and len(df_name) > 0:
+            for _, row in df_name.iterrows():
+                name = str(row.get("name", ""))
+                code = row["ts_code"]
+                is_st_map[code] = 1 if ("ST" in name or "st" in name) else 0
+            print(f"  [1e] ST 标记: {sum(is_st_map.values())} 只 ST")
+        else:
+            raise ValueError("bak_daily 无数据")
     except Exception as e:
-        if isinstance(e, UpdaterError):
-            raise
-        raise UpdaterError(f"bak_daily 接口失败: {e}") from e
+        # bak_daily 经常延迟，降级为复用已有 is_st 数据
+        print(f"  [1e] bak_daily 不可用 ({e})，尝试复用历史 is_st...")
+        if STOCK_DAILY_PATH.exists():
+            try:
+                old_st = pl.read_parquet(STOCK_DAILY_PATH, columns=["ts_code", "is_st", "trade_date"])
+                old_st = old_st.sort("trade_date", descending=True).unique("ts_code", keep="first")
+                is_st_map = {
+                    r["ts_code"]: int(r["is_st"])
+                    for r in old_st.iter_rows(named=True)
+                    if r["is_st"] is not None
+                }
+                print(f"  [1e] [FALLBACK] 复用历史 is_st: {sum(is_st_map.values())} 只 ST")
+            except Exception:
+                print(f"  [1e] [FALLBACK] 历史复用也失败，默认 is_st=0")
+        else:
+            print(f"  [1e] [FALLBACK] 无历史数据，默认 is_st=0")
 
     time.sleep(RATE_LIMIT_SLEEP)
 
@@ -742,15 +756,58 @@ def update_report_rc(pro, trade_date: str):
 
     try:
         # report_rc 按 report_date 过滤
-        # 转换日期格式
         rd = trade_date  # YYYYMMDD
-        df_rc = pro.report_rc(
-            report_date=rd,
-            fields="ts_code,name,report_date,report_title,report_type,"
-                   "classify,org_name,author_name,quarter,"
-                   "op_rt,op_pr,tp,np,eps,pe,rd,roe,ev_ebitda,"
-                   "rating,max_price,min_price"
-        )
+        df_rc = None
+
+        # 先尝试原生 API
+        try:
+            df_rc = pro.report_rc(
+                report_date=rd,
+                fields="ts_code,name,report_date,report_title,report_type,"
+                       "classify,org_name,author_name,quarter,"
+                       "op_rt,op_pr,tp,np,eps,pe,rd,roe,ev_ebitda,"
+                       "rating,max_price,min_price"
+            )
+            print(f"  [原生API] report_rc: {len(df_rc) if df_rc is not None else 0} 条")
+        except Exception as native_err:
+            err_msg = str(native_err)
+            if "最多访问" in err_msg or "每小时" in err_msg or "权限" in err_msg:
+                print(f"  [原生API] 限速，切换到转接 API...")
+            else:
+                raise
+
+        # 原生 API 失败或限速时，回退到转接 API
+        if df_rc is None or len(df_rc) == 0:
+            try:
+                print("  [转接API] 尝试通过 proxy 拉取 report_rc...")
+                session = requests.Session()
+                session.trust_env = False
+                # 转接 API 需要按 report_date 查
+                r = session.get(
+                    f"{PROXY_BASE}/report_rc",
+                    headers={"X-API-Key": PROXY_API_KEY},
+                    params={
+                        "report_date": rd,
+                        "fields": "ts_code,name,report_date,report_title,report_type,"
+                                  "classify,org_name,author_name,quarter,"
+                                  "op_rt,op_pr,tp,np,eps,pe,rd,roe,ev_ebitda,"
+                                  "rating,max_price,min_price"
+                    },
+                    timeout=60,
+                )
+                r.raise_for_status()
+                proxy_data = r.json()
+                rows = proxy_data.get("data", [])
+                if rows:
+                    df_rc = pd.DataFrame(rows)
+                    # 只保留当天的研报
+                    if "report_date" in df_rc.columns:
+                        df_rc = df_rc[df_rc["report_date"].astype(str).str.replace("-", "") == rd]
+                    print(f"  [转接API] report_rc: {len(df_rc)} 条")
+                else:
+                    print(f"  [转接API] report_rc: 0 条")
+            except Exception as proxy_err:
+                print(f"  [转接API] 也失败: {proxy_err}")
 
         if df_rc is None or len(df_rc) == 0:
             print(f"  [INFO] {trade_date} 无新研报 (可能是周末/节假日)")

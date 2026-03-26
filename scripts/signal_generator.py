@@ -19,7 +19,10 @@ if str(ROOT_DIR) not in sys.path:
 
 from vnpy.alpha.lab import AlphaLab
 
-import factor_pipeline_v5 as v5
+try:
+    import factor_pipeline_v5 as v5
+except ModuleNotFoundError:
+    from scripts import factor_pipeline_v5 as v5
 
 
 LAB_DIR: Path = ROOT_DIR / "research_lab"
@@ -135,9 +138,11 @@ def load_or_build_factor_table(cache_path: Path, rebuild: bool) -> pl.DataFrame:
     ind_map: pl.DataFrame = v5.build_industry_map(v5.INDUSTRY_PATH)
     analyst: pl.DataFrame = v5.build_analyst_factors(v5.REPORT_PATH)
     df: pl.DataFrame = v5.load_stock_data()
-    df = v5.assemble_data(df, universe, ind_map, analyst)
+    df = df.join(analyst, on=["ts_code", "date"], how="left")
     df = v5.compute_factors(df)
     df = v5.add_value_pca(df)
+    df = v5.compute_forward_returns(df)
+    df = v5.assemble_data(df, universe, ind_map)
 
     factor_names: list[str] = [
         factor
@@ -146,6 +151,7 @@ def load_or_build_factor_table(cache_path: Path, rebuild: bool) -> pl.DataFrame:
     ]
     factor_names.append("value_score")
     df = v5.cross_sectional_rank(df, factor_names)
+    df = v5.generate_labels(df)
 
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     df.write_parquet(cache_path)

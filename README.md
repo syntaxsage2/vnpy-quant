@@ -2,6 +2,13 @@
 
 基于 LightGBM + Tushare 数据的中证1000多因子选股策略，含完整的因子计算、模型训练、信号生成和模拟盘执行系统。
 
+> 2026-03-26 更新：`scripts/factor_pipeline_v5.py` 已修复 3 个关键时序问题。
+> 1. 分析师因子改为按报告日聚合，再在全量日频上做 trailing 63 日滚动，移除月内前视偏差。
+> 2. 前瞻标签改为先在全量股票连续序列上计算，再过滤到 CSI1000，避免成分股切换导致 `shift()` 跨年跳点。
+> 3. `biweekly` 回测改为使用 10 个交易日收益，与 10 个交易日再平衡频率一致。
+>
+> README 里的收益数字仍是历史快照，不能视为修复后模型的最新结果；要以重跑 `factor_pipeline_v5.py` 和 `walk_forward_v5.py` 的产物为准。
+
 ## 核心成果
 
 | 指标 | 值 |
@@ -16,9 +23,9 @@
 
 ```
 scripts/
-├── factor_pipeline_v5.py        # 核心: 30因子计算 + LightGBM 训练
+├── factor_pipeline_v5.py        # 核心: 30因子计算 + as-of 分析师因子 + 全量标签
 ├── signal_generator.py          # 模型推理 → 信号生成 → rebalance CSV
-├── walk_forward_v5.py           # Walk-Forward 6-fold 验证
+├── walk_forward_v5.py           # Walk-Forward 6-fold 验证 (复用 v5 主逻辑)
 ├── run_pipeline.py              # 一键: signal → backtest → compare
 ├── vnpy_signal_backtest.py      # vnpy 引擎回测 (含涨跌停/T+1)
 ├── compare_research_execution.py # Research vs Execution 拖累分解
@@ -31,6 +38,7 @@ scripts/
 ├── paper_trade_runner.py        # 模拟盘: 统一调度入口
 
 tests/
+├── test_factor_pipeline_v5.py
 ├── test_paper_trade_prepare.py
 ├── test_paper_trade_execute.py
 ├── test_paper_trade_mark_to_market.py
@@ -112,9 +120,11 @@ pytest tests/test_paper_trade_reconcile.py -v
 ## 策略概要
 
 - **选股池**: 中证1000成分股，过滤 ST
-- **因子**: 30个 → IC筛选 → 26个入模 (技术17 + 基本面4 + 分析师3 + 流动性2)
+- **因子**: 30个 → IC筛选 → 约26个入模 (技术17 + 基本面4 + 分析师3 + 流动性2)
+- **时序口径**: 因子与前瞻标签都先在全量股票连续序列上计算，再过滤到 CSI1000
+- **分析师因子**: 按报告日聚合，使用近 63 个交易日滚动窗口
 - **模型**: LightGBM Regression
-- **调仓**: 月频，Top 30 等权
+- **调仓**: 月频 Top 30 等权；`biweekly` 研究回测使用 10 日持有期标签
 - **执行**: T+1 开盘价，涨停不买/跌停不卖，单边 1.5‰ 佣金
 
 ## 迭代历史

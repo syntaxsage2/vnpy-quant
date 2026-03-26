@@ -41,6 +41,7 @@ OUTPUT_DIR = ROOT_DIR / "research_lab" / "ml_output_v5"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 WIN_5, WIN_10, WIN_20, WIN_60 = 5, 10, 20, 60
+ANALYST_WIN = 63  # 约 3 个月交易日
 FORWARD_DAYS = 20
 TTM_LAG = 20  # 财报滞后天数
 
@@ -84,16 +85,15 @@ def build_industry_map(ind_path: Path) -> pl.DataFrame:
 # ──────────────────────── 3. 构建分析师一致预期因子 ────────────────────────
 def build_analyst_factors(report_path: Path) -> pl.DataFrame:
     """
-    从卖方盈利预测数据中提取每只股票每月的:
-    - analyst_coverage: 近 90 天研报覆盖数量 (关注度)
-    - consensus_eps: 一致预期 EPS 中位数
-    - rating_score: 评级分数 (买入=5, 增持=4, ...)
+    从卖方盈利预测数据中提取每只股票每个报告日的日级聚合。
+    后续在全量股票日频表上做 trailing 63 日滚动，
+    避免按 month 回填造成的前视偏差。
     """
     print("  [analyst] loading report_rc_daily.parquet...")
     t0 = time.time()
     df = pl.read_parquet(report_path,
                          columns=["report_date", "ts_code", "eps", "rating"])
-    df = df.with_columns(pl.col("report_date").cast(pl.Date).alias("rpt_date"))
+    df = df.with_columns(pl.col("report_date").cast(pl.Date).alias("date"))
     df = df.filter(pl.col("ts_code").is_not_null())
 
     # 评级映射
@@ -110,28 +110,15 @@ def build_analyst_factors(report_path: Path) -> pl.DataFrame:
         .cast(pl.Float64).alias("rating_num")
     )
 
-    # 按月聚合: 每只股票每月的研报数、EPS中位数、评级均值
-    df = df.with_columns(
-        pl.col("rpt_date").dt.strftime("%Y-%m").alias("month")
-    )
-
-    monthly = df.group_by(["ts_code", "month"]).agg([
-        pl.len().alias("report_count"),
-        pl.col("eps").drop_nulls().median().alias("consensus_eps"),
-        pl.col("rating_num").drop_nulls().mean().alias("avg_rating"),
+    daily = df.group_by(["ts_code", "date"]).agg([
+        pl.len().cast(pl.Float64).alias("_report_count_day"),
+        pl.col("eps").drop_nulls().median().cast(pl.Float64).alias("_consensus_eps_day"),
+        pl.col("rating_num").drop_nulls().mean().cast(pl.Float64).alias("_avg_rating_day"),
     ])
+    daily = daily.sort(["ts_code", "date"])
 
-    # 滚动3个月: 用当月 + 前两月的报告
-    monthly = monthly.sort(["ts_code", "month"])
-    monthly = monthly.with_columns(
-        pl.col("report_count").rolling_sum(window_size=3).over("ts_code").alias("analyst_coverage_3m"),
-        pl.col("consensus_eps").rolling_mean(window_size=3).over("ts_code").alias("consensus_eps_3m"),
-        pl.col("avg_rating").rolling_mean(window_size=3).over("ts_code").alias("avg_rating_3m"),
-    )
-
-    print(f"  [analyst] {len(monthly):,} stock-months in {time.time()-t0:.1f}s")
-    return monthly.select(["ts_code", "month", "analyst_coverage_3m",
-                           "consensus_eps_3m", "avg_rating_3m"])
+    print(f"  [analyst] {len(daily):,} stock-days in {time.time()-t0:.1f}s")
+    return daily
 
 
 # ──────────────────────── 4. 加载股票数据 ────────────────────────
@@ -168,7 +155,7 @@ def load_stock_data() -> pl.DataFrame:
     # 日收益率: 直接用 pct_chg (已考虑除权, 百分比→小数)
     df = df.with_columns((pl.col("pct_chg") / 100.0).alias("daily_return"))
 
-    # 添加月份标记 (用于合并分析师数据)
+    # 保留 month 字段, 便于下游报表/调试
     df = df.with_columns(pl.col("date").dt.strftime("%Y-%m").alias("month"))
 
     print(f"  [load] {df['date'].min()} -> {df['date'].max()}, "
@@ -178,9 +165,8 @@ def load_stock_data() -> pl.DataFrame:
 
 # ──────────────────────── 5. 组装 ────────────────────────
 def assemble_data(df: pl.DataFrame, universe: pl.DataFrame,
-                  ind_map: pl.DataFrame,
-                  analyst: pl.DataFrame) -> pl.DataFrame:
-    print("  [assemble] joining universe + industry + analyst...")
+                  ind_map: pl.DataFrame) -> pl.DataFrame:
+    print("  [assemble] joining universe + industry...")
     before = df["ts_code"].n_unique()
 
     # 限制选股池
@@ -192,18 +178,47 @@ def assemble_data(df: pl.DataFrame, universe: pl.DataFrame,
                  on=["date", "ts_code"], how="left")
     df = df.with_columns(pl.col("industry").fill_null("Unknown"))
 
-    # 分析师数据 (按月合并)
-    df = df.join(analyst, on=["ts_code", "month"], how="left")
-    # 填充缺失: 无研报覆盖 = 0
-    df = df.with_columns(
-        pl.col("analyst_coverage_3m").fill_null(0.0),
-        pl.col("consensus_eps_3m").fill_null(0.0),
-        pl.col("avg_rating_3m").fill_null(0.0),
-    )
-
     print(f"  [assemble] {df['industry'].n_unique()} industries, "
           f"{len(df):,} rows")
     return df
+
+
+# ──────────────────────── 5b. 分析师因子滚动窗口 ────────────────────────
+def add_analyst_features(df: pl.DataFrame, sym: str = "ts_code",
+                         window_size: int = ANALYST_WIN) -> pl.DataFrame:
+    required_defaults = {
+        "_report_count_day": pl.lit(0.0, dtype=pl.Float64),
+        "_consensus_eps_day": pl.lit(None, dtype=pl.Float64),
+        "_avg_rating_day": pl.lit(None, dtype=pl.Float64),
+    }
+    missing = [name for name in required_defaults if name not in df.columns]
+    if missing:
+        df = df.with_columns(*(required_defaults[name].alias(name) for name in missing))
+
+    df = df.with_columns(
+        pl.col("_report_count_day").fill_null(0.0).cast(pl.Float64).alias("_report_count_day"),
+        pl.col("_consensus_eps_day").cast(pl.Float64),
+        pl.col("_avg_rating_day").cast(pl.Float64),
+    )
+    df = df.with_columns(
+        pl.col("_report_count_day")
+        .rolling_sum(window_size=window_size, min_samples=1).over(sym)
+        .alias("analyst_coverage_3m"),
+        pl.col("_consensus_eps_day")
+        .rolling_mean(window_size=window_size, min_samples=1).over(sym)
+        .alias("consensus_eps_3m"),
+        pl.col("_avg_rating_day")
+        .rolling_mean(window_size=window_size, min_samples=1).over(sym)
+        .alias("avg_rating_3m"),
+    )
+    return (
+        df.with_columns(
+            pl.col("analyst_coverage_3m").fill_null(0.0),
+            pl.col("consensus_eps_3m").fill_null(0.0),
+            pl.col("avg_rating_3m").fill_null(0.0),
+        )
+        .drop(["_report_count_day", "_consensus_eps_day", "_avg_rating_day"])
+    )
 
 
 # ──────────────────────── 6. 因子计算 ────────────────────────
@@ -344,6 +359,9 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
         .alias("risk_adj_mom_20"),
     )
 
+    # ===== 分析师因子 (全量日频上 trailing 63 日) =====
+    df = add_analyst_features(df, sym=sym)
+
     # ===== 基本面/规模因子 (7个, TTM 加滞后) =====
 
     # F1. EP = 1/PE_TTM (滞后 TTM_LAG 天)
@@ -462,13 +480,14 @@ def cross_sectional_rank(df: pl.DataFrame, cols: list[str]) -> pl.DataFrame:
     return df
 
 
-# ──────────────────────── 标签: 行业中性化 (v5 修正) ────────────────────────
-def generate_labels(df: pl.DataFrame) -> pl.DataFrame:
+# ──────────────────────── 标签: 前向收益 (全量数据) ────────────────────────
+def compute_forward_returns(df: pl.DataFrame,
+                            horizons: tuple[int, ...] = (WIN_10, FORWARD_DAYS)) -> pl.DataFrame:
     """
-    v5 修正: 用 pct_chg 累计复合收益做前向标签.
-    label_fwd_return = Π(1 + r_i) - 1, for i in [t+1, t+FORWARD_DAYS]
+    用 pct_chg 累计复合收益做前向标签.
+    必须在全量股票日频表上计算, 避免 universe filter 造成时序断裂。
     """
-    print("  [label] computing forward returns from pct_chg...")
+    print("  [label] computing forward returns from pct_chg on ALL stocks...")
     sym = "ts_code"
 
     # 累计复合收益: 先计算 ln(1+r) 的滚动和, 再 exp
@@ -480,22 +499,33 @@ def generate_labels(df: pl.DataFrame) -> pl.DataFrame:
     df = df.with_columns(
         pl.col("_log_ret").cum_sum().over(sym).alias("_cum_log_ret")
     )
-    df = df.with_columns(
-        (pl.col("_cum_log_ret").shift(-FORWARD_DAYS).over(sym) - pl.col("_cum_log_ret"))
-        .alias("_fwd_log_ret")
-    )
-    df = df.with_columns(
-        (pl.col("_fwd_log_ret").exp() - 1).alias("label_fwd_return")
-    )
-    df = df.drop(["_log_ret", "_cum_log_ret", "_fwd_log_ret"])
 
-    # 行业中性化
+    unique_horizons = sorted(set(horizons))
+    for horizon in unique_horizons:
+        col = "label_fwd_return" if horizon == FORWARD_DAYS else f"label_fwd_return_{horizon}"
+        df = df.with_columns(
+            ((pl.col("_cum_log_ret").shift(-horizon).over(sym) - pl.col("_cum_log_ret")).exp() - 1)
+            .alias(col)
+        )
+
+    df = df.drop(["_log_ret", "_cum_log_ret"])
+    valid = df.filter(pl.col("label_fwd_return").is_not_null())
+    print(f"  [label] {len(valid):,}/{len(df):,} valid for {FORWARD_DAYS}d horizon")
+    return df
+
+
+# ──────────────────────── 标签: 行业中性化 ────────────────────────
+def generate_labels(df: pl.DataFrame) -> pl.DataFrame:
+    """
+    在 CSI1000 截面内对已经预先算好的 20 日前向收益做行业中性化。
+    """
+    print("  [label] neutralizing 20d forward returns within CSI1000 industries...")
     df = df.with_columns(
         (pl.col("label_fwd_return") - pl.col("label_fwd_return").mean().over(["date", "industry"]))
         .alias("label_neutral"),
     )
     valid = df.filter(pl.col("label_neutral").is_not_null())
-    print(f"  [label] {len(valid):,}/{len(df):,} valid")
+    print(f"  [label] {len(valid):,}/{len(df):,} neutralized")
     return df
 
 
@@ -648,9 +678,18 @@ def train_model(Xt, yt, gt, Xv, yv, gv, feat_names):
 
 
 # ──────────────────────── 回测 (v5: 加交易成本) ────────────────────────
+def get_backtest_return_config(freq: str) -> tuple[str, int]:
+    if freq == "biweekly":
+        return "label_fwd_return_10", WIN_10
+    if freq == "monthly":
+        return "label_fwd_return", FORWARD_DAYS
+    raise ValueError(f"Unsupported backtest frequency: {freq}")
+
+
 def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
-    print(f"\n  [bt] top-{top_n}, {freq}, cost={COST_BPS}bps/side")
-    tc = test_df.filter(pl.col("label_fwd_return").is_not_null())
+    return_col, holding_days = get_backtest_return_config(freq)
+    print(f"\n  [bt] top-{top_n}, {freq}, horizon={holding_days}d, cost={COST_BPS}bps/side")
+    tc = test_df.filter(pl.col(return_col).is_not_null())
     for c in feat_cols:
         tc = tc.filter(pl.col(c).is_not_null())
     if len(tc) == 0:
@@ -685,9 +724,9 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
             turnover = 1.0  # 首期全买入
         cost = turnover * COST_BPS * 2 / 10000  # 买+卖两边
 
-        pr = float(top["label_fwd_return"].mean()) - cost
-        br = float(day["label_fwd_return"].mean())
-        ls = float(top["label_fwd_return"].mean() - bot["label_fwd_return"].mean())
+        pr = float(top[return_col].mean()) - cost
+        br = float(day[return_col].mean())
+        ls = float(top[return_col].mean() - bot[return_col].mean())
 
         results.append({"date": str(d), "port": pr, "bench": br,
                         "excess": pr - br, "ls": ls,
@@ -710,15 +749,15 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
     wr = (ex > 0).mean()
     nav = np.cumprod(1 + pr)
     mdd = (1 - nav / np.maximum.accumulate(nav)).max()
-    ann_r = (1 + cum_p) ** (252 / max(len(pr) * FORWARD_DAYS, 1)) - 1
-    ann_v = pr.std() * np.sqrt(252 / FORWARD_DAYS)
+    ann_r = (1 + cum_p) ** (252 / max(len(pr) * holding_days, 1)) - 1
+    ann_v = pr.std() * np.sqrt(252 / holding_days)
     sharpe = ann_r / (ann_v + 1e-8)
-    ir = ex.mean() / (ex.std() + 1e-8) * np.sqrt(252 / FORWARD_DAYS)
+    ir = ex.mean() / (ex.std() + 1e-8) * np.sqrt(252 / holding_days)
     avg_cost = np.mean([r["cost"] for r in results])
     avg_turnover = np.mean([r["turnover"] for r in results])
 
     print(f"\n  {'='*65}")
-    print(f"  {freq.upper()} TOP-{top_n} RESULTS  (CSI1000, cost={COST_BPS}bps)")
+    print(f"  {freq.upper()} TOP-{top_n} RESULTS  (CSI1000, horizon={holding_days}d, cost={COST_BPS}bps)")
     print(f"  {'='*65}")
     print(f"  Portfolio:  {cum_p:>+8.2%}   Benchmark: {cum_b:>+8.2%}")
     print(f"  Excess:     {cum_p - cum_b:>+8.2%}   Long-Short: {cum_ls:>+8.2%}")
@@ -738,7 +777,8 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
 
     out = {"config": {"freq": freq, "top_n": top_n, "n_factors": len(feat_cols),
                       "universe": "CSI1000", "industry": "CITIC_L1",
-                      "cost_bps": COST_BPS, "ttm_lag": TTM_LAG},
+                      "cost_bps": COST_BPS, "ttm_lag": TTM_LAG,
+                      "holding_days": holding_days, "return_col": return_col},
            "summary": {"cum_port": round(cum_p, 4), "cum_bench": round(cum_b, 4),
                         "excess": round(cum_p - cum_b, 4), "long_short": round(cum_ls, 4),
                         "win_rate": round(float(wr), 4), "sharpe": round(float(sharpe), 4),
@@ -756,10 +796,10 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
 def main():
     t0 = time.time()
     print("=" * 68)
-    print("  Factor Pipeline v5.1 (Bug Fix: factor before universe filter)")
+    print("  Factor Pipeline v5.2 (Analyst as-of + full-series labels)")
     print("  Phase 1: pct_chg returns, TTM lag, tx costs, extended train")
     print("  Phase 2: Value PCA, analyst factors, risk-adj momentum")
-    print("  FIX: compute factors on ALL stocks first, then filter universe")
+    print("  FIX: analyst factors + forward labels computed on ALL stocks first")
     print("=" * 68)
 
     # 1-2. Universe & Industry
@@ -770,12 +810,15 @@ def main():
     ind_map = build_industry_map(INDUSTRY_PATH)
 
     # 3. Analyst factors
-    print("\n[3/9] Build analyst consensus factors")
+    print("\n[3/9] Build analyst report-day aggregates")
     analyst = build_analyst_factors(REPORT_PATH)
 
     # 4. Load data
     print("\n[4/9] Load stock data (pct_chg based returns)")
     df = load_stock_data()
+
+    print("\n[4b/9] Attach analyst report-day aggregates")
+    df = df.join(analyst, on=["ts_code", "date"], how="left")
 
     # 5. Factors — 在全量数据上计算, 保证 shift()/rolling 连续性
     print("\n[5/9] Compute 30 factors (on ALL stocks for continuity)")
@@ -785,9 +828,13 @@ def main():
     print("\n[5b/9] Value PCA (EP+SP+BP → value_score)")
     df = add_value_pca(df)
 
-    # 6. Assemble — 此时才过滤到中证1000 + 合并行业/分析师
-    print("\n[6/9] Assemble (universe + industry + analyst)")
-    df = assemble_data(df, universe, ind_map, analyst)
+    # 5c. Labels — 在全量数据上先算前向收益, 再过滤 universe
+    print("\n[5c/9] Forward returns on ALL stocks")
+    df = compute_forward_returns(df)
+
+    # 6. Assemble — 此时才过滤到中证1000 + 合并行业
+    print("\n[6/9] Assemble (universe + industry)")
+    df = assemble_data(df, universe, ind_map)
 
     # Update factor list with value_score
     all_factors_with_pca = [f for f in ALL_FACTORS if f not in ("ep_ttm", "bp", "sp_ttm")]
@@ -798,7 +845,7 @@ def main():
     df = cross_sectional_rank(df, all_factors_with_pca)
 
     # 8. Labels
-    print("\n[8/9] Industry-neutral labels (pct_chg compound)")
+    print("\n[8/9] Industry-neutral labels (within CSI1000)")
     df = generate_labels(df)
 
     # Save
@@ -829,11 +876,11 @@ def main():
 
     elapsed = time.time() - t0
     print(f"\n{'='*68}")
-    print(f"  v5.1 done! {elapsed:.0f}s, model={model_name}")
+    print(f"  v5.2 done! {elapsed:.0f}s, model={model_name}")
     print(f"  output: {OUTPUT_DIR}")
     print(f"  factors: {len(kept)} (w/ PCA value_score + analyst + risk_adj_mom)")
     print(f"  TTM lag: {TTM_LAG}d, cost: {COST_BPS}bps/side")
-    print(f"  FIX: factors computed on ALL stocks before universe filter")
+    print(f"  FIX: analyst factors + forward labels computed on ALL stocks first")
     print(f"{'='*68}")
 
 

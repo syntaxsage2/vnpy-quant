@@ -1,6 +1,11 @@
 # A股中小盘多因子量化选股 — 完整项目交接报告
 
-> 截至 2026-03-24，基于 vnpy 4.3.0 框架
+> 截至 2026-03-26，基于 vnpy 4.3.0 框架
+>
+> 重要说明：
+> 1. `scripts/factor_pipeline_v5.py` 已在 2026-03-26 修复 3 个关键时序问题：分析师前视偏差、前瞻标签先过滤后 `shift()`、`biweekly` 回测期限不一致。
+> 2. 本文中的历史收益表和因子稳定性结果，主要来自修复前的历史产物，仅可作为项目演进参考，不能直接视为修复后模型的最新业绩。
+> 3. 修复后的正式结果，应以重新运行 `factor_pipeline_v5.py`、`walk_forward_v5.py`、`signal_generator.py` 后生成的文件为准。
 
 ---
 
@@ -24,21 +29,23 @@
 | v3 | BaoStock | 中证500 | 26 | **+2.39%** | 行业中性化, EP/BP因子 |
 | v4 | Tushare | CSI1000 | 27 | +3.76% | 数据升级, 市值因子 |
 | v5 | Tushare | CSI1000 | 30 | +0.81% | TTM滞后, 交易成本, 分析师因子, Value PCA |
-| **WF** | Tushare | CSI1000 | ~26 | **+159%/6yr** | Walk-Forward 6 fold 验证 |
+| v5.2 | Tushare | CSI1000 | 30 | 待重跑 | 修复分析师 as-of、全量前瞻标签、biweekly 期限 |
+| **WF** | Tushare | CSI1000 | ~26 | **+159%/6yr** | Walk-Forward 6 fold 验证（历史快照） |
 
 ---
 
 ## 3. 代码结构
 
 ```
-e:\15py\vnpy\
+repo_root/
 ├── scripts/
 │   ├── factor_pipeline.py           # v1 (废弃)
 │   ├── factor_pipeline_v2.py        # v2 (废弃)
 │   ├── factor_pipeline_v3.py        # v3 BaoStock版 (废弃)
 │   ├── factor_pipeline_v4.py        # v4 Tushare版 (有bug, 仅参考)
-│   ├── factor_pipeline_v5.py        # ⭐ v5 当前最新 Pipeline
-│   ├── walk_forward_v5.py           # ⭐ Walk-Forward 验证脚本
+│   ├── factor_pipeline_v5.py        # ⭐ v5.2 当前最新 Pipeline
+│   ├── signal_generator.py          # ⭐ 复用 v5.2 口径生成信号/调仓文件
+│   ├── walk_forward_v5.py           # ⭐ Walk-Forward 验证脚本（复用 v5.2）
 │   ├── download_csi1000.py          # BaoStock下载 (历史用)
 │   ├── download_enhanced.py         # BaoStock增强下载 (历史用)
 │   └── inspect_data.py              # 数据探测工具
@@ -104,22 +111,23 @@ e:\15py\vnpy\
 ```mermaid
 graph TD
     A[stock_daily.parquet] --> B[过滤: vol>0, is_st=0]
-    C[000852.SH con_codes] --> D[inner join → CSI1000选股池]
-    B --> D
-    E[ci_l1_daily con_codes] --> F[left join → 行业标签]
-    D --> F
-    G[report_rc_daily] --> H[月度聚合 → 3个分析师因子]
-    H --> I[left join by ts_code+month]
-    F --> I
+    G[report_rc_daily] --> H[按 ts_code+report_date 聚合]
+    B --> I[left join 分析师报告日聚合]
+    H --> I
     I --> J[前复权 adj_close/open/high/low]
-    J --> K[计算 30 个因子]
+    J --> K[全量股票上计算 30 个因子]
     K --> L[PCA: EP+SP+BP → value_score]
-    L --> M[截面 Rank 标准化]
-    M --> N[标签: pct_chg 复合收益 → 行业中性化]
-    N --> O[IC 筛选 → ~26 因子]
-    O --> P[LightGBM Huber 回归]
-    P --> Q[回测: 月频/双周频 Top-30]
-    Q --> R[扣交易成本 1.5‰/side]
+    L --> M[全量股票上计算前瞻收益 10d/20d]
+    C[000852.SH con_codes] --> N[inner join → CSI1000选股池]
+    M --> N
+    E[ci_l1_daily con_codes] --> O[left join → 行业标签]
+    N --> O
+    O --> P[截面 Rank 标准化]
+    P --> Q[20日标签行业中性化]
+    Q --> R[IC 筛选 → ~26 因子]
+    R --> S[LightGBM Huber 回归]
+    S --> T[回测: 月频20d / 双周10d Top-30]
+    T --> U[扣交易成本 1.5‰/side]
 ```
 
 ### 因子清单 (30个)
@@ -134,7 +142,7 @@ graph TD
 | **估值** (3→1) | `ep_ttm + bp + sp_ttm → value_score` (PCA) | TTM滞后20日 |
 | **换手** (3) | `turn_rate_ma20`, `turn_rate_change`, `pe_change_20` | |
 | **规模** (1) | `ln_total_mv` | ln(总市值) |
-| **分析师** (3) | `analyst_coverage_3m`, `consensus_eps_3m`, `avg_rating_3m` | 近3月聚合 |
+| **分析师** (3) | `analyst_coverage_3m`, `consensus_eps_3m`, `avg_rating_3m` | 报告日聚合后, 近63个交易日滚动 |
 
 ### 关键设计决策
 
@@ -142,14 +150,19 @@ graph TD
 |---|---|---|
 | 收益率计算 | `pct_chg/100` 而非复权close比 | 避免未来adj_factor泄露 |
 | 前向标签 | `Π(1+r_i)-1` 复合收益 | 比价格比更鲁棒 |
+| 标签计算顺序 | 先全量股票算标签, 再过滤 CSI1000 | 避免成分股切换造成 `shift()` 跨时点跳跃 |
 | TTM因子延迟 | 20交易日 | 避免财报公告期偏差 |
 | Value PCA | EP+SP+BP第一主成分 | 解决3因子共线性 |
+| 分析师口径 | 按报告日聚合 + 63日滚动 | 避免月内前视偏差 |
 | 交易成本 | 1.5‰/side, 仅换手部分 | 接近A股实际成本 |
+| 回测期限映射 | `monthly→20d`, `biweekly→10d` | 避免持有期重叠导致解释失真 |
 | 模型 | Huber Regression (非LambdaRank) | 验证IC一般更高 |
 
 ---
 
-## 6. Walk-Forward 结果 (核心验证)
+## 6. Walk-Forward 结果 (历史快照)
+
+> 下表为修复前历史结果，保留用于回顾旧版本表现。修复后的正式结果需要重新跑 `scripts/walk_forward_v5.py` 更新。
 
 ### 月频 TOP-30 各年表现
 
@@ -187,30 +200,22 @@ ln_total_mv_rank           5/6  █████
 | 问题 | 严重性 | 说明 |
 |---|---|---|
 | 前复权用了未来adj_factor | ⚠️ 中 | 价格类因子(momentum等)受影响, 但收益率已用pct_chg修正 |
-| 分析师因子按月聚合 | ⚠️ 低 | 月内新研报信息滞后。可改为滚动90天窗口 |
 | 未过滤涨跌停 | ⚠️ 中 | 涨停买不进、跌停卖不出, 实盘需加过滤 |
 | 未考虑停复牌 | ⚠️ 中 | 停牌股无法交易, 需排除 |
 | Walk-Forward 无验证集 | ⚠️ 低 | 每个fold只有train/test, 未做early stopping |
 | 半年周期报告延迟 | ⚠️ 低 | TTM滞后20日可能不够, 半年报延迟可达3-4个月 |
+| 文档中的收益结果是历史快照 | ⚠️ 中 | 2026-03-26 修复后需重跑 research / WF / signal 产物并回填文档 |
 
 ---
 
 ## 8. 下一步工作建议
 
-### 优先级 1: vnpy 信号生成器 (Route B)
+### 优先级 1: 重跑修复后的研究产物
 
-```python
-# 目标: 每个调仓日输出 CSV
-# date, ts_code, score, rank, action(BUY/HOLD/SELL)
-# 对比上期持仓, 计算换手部分
-
-# 需要:
-# 1. 增量数据合并 (data/增量数据/)
-# 2. 用最新模型 (ml_output_v5/lgbm_best_v5.txt) 打分
-# 3. 输出信号文件供 vnpy 执行
-```
-
-#### 建议文件: [signal_generator.py](file:///e:/15py/vnpy/scripts/signal_generator.py)
+- 运行 `python scripts/factor_pipeline_v5.py`
+- 运行 `python scripts/walk_forward_v5.py`
+- 运行 `python scripts/signal_generator.py --signal-name v5_top30_monthly`
+- 用新产物更新 `research_lab/ml_output_v5/`、`research_lab/ml_output_wf/` 和本文的收益表
 
 ### 优先级 2: 涨跌停过滤
 
@@ -223,10 +228,11 @@ ln_total_mv_rank           5/6  █████
 
 ### 优先级 3: 更精细的分析师因子
 
-当前按月聚合太粗糙，可改进为：
-- **EPS 修正因子**: 当月 consensus_eps vs 上月 consensus_eps 的变化方向
+当前已升级为“报告日聚合 + 63日滚动”，下一步可进一步扩展：
+- **EPS 修正因子**: 近20/60个交易日 consensus_eps 的变化方向
 - **目标价上行空间**: `max_price / current_price - 1`（report_rc_daily 有 `max_price/min_price`）
-- **研报密度因子**: 近 20 个交易日研报数量（日频而非月频）
+- **研报密度因子**: 近 20 个交易日研报数量
+- **评级漂移因子**: 近期评级上调/下调的净变化
 
 ### 优先级 4: 风险管理
 
@@ -243,7 +249,7 @@ ln_total_mv_rank           5/6  █████
 # 依赖: polars, lightgbm, numpy, scipy, scikit-learn
 
 # 运行 v5 Pipeline (单次训练+回测, ~3min)
-cd e:\15py\vnpy
+cd repo_root
 python scripts/factor_pipeline_v5.py
 
 # 运行 Walk-Forward (6fold滚动验证, ~3min)
@@ -260,7 +266,8 @@ python scripts/walk_forward_v5.py
 
 | 参数 | v5 值 | Walk-Forward 值 | 说明 |
 |---|---|---|---|
-| `FORWARD_DAYS` | 20 | 20 | 前向标签天数 (月频) |
+| `FORWARD_DAYS` | 20 | 20 | 月频前向标签天数 |
+| `WIN_10` | 10 | 10 | 双周频前向标签天数 |
 | `TOP_N` | 30 | 30 | 每期选股数 |
 | `TTM_LAG` | 20 | 20 | 财报因子滞后 |
 | `COST_BPS` | 15 | 15 | 单边交易成本 (万分之) |
@@ -268,3 +275,4 @@ python scripts/walk_forward_v5.py
 | 训练集 | 2015-2024.06 | 滚动4年 | |
 | 模型 | Huber + LambdaRank对比 | Huber only (省时) | |
 | `num_boost_round` | 2000 | 500 | WF用较小树数防过拟合 |
+| `biweekly` 回测 | `label_fwd_return_10` | `label_fwd_return_10` | 与 10 个交易日再平衡对齐 |

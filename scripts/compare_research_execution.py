@@ -196,7 +196,7 @@ def main() -> None:
         )
 
     compare_rows: list[dict] = []
-    for research_row, actual_row in zip(research_periods, actual_periods, strict=False):
+    for research_row, actual_row in zip(research_periods, actual_periods):
         compare_rows.append(
             {
                 "period_start": research_row["date"],

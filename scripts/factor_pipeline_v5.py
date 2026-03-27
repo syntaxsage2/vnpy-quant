@@ -64,8 +64,10 @@ def build_universe(csi_path: Path) -> pl.DataFrame:
     idx = idx.with_columns(pl.col("trade_date").cast(pl.Date).alias("date"))
     universe = idx.select(["date", "con_codes"]).explode("con_codes")
     universe = universe.rename({"con_codes": "ts_code"})
-    print(f"  [universe] {universe['date'].n_unique()} dates, "
-          f"{universe['ts_code'].n_unique()} unique stocks")
+    print(
+        f"  [universe] {universe['date'].n_unique()} dates, "
+        f"{universe['ts_code'].n_unique()} unique stocks"
+    )
     return universe
 
 
@@ -77,8 +79,10 @@ def build_industry_map(ind_path: Path) -> pl.DataFrame:
     ind = ind.with_columns(pl.col("trade_date").cast(pl.Date).alias("date"))
     ind_map = ind.select(["date", "l1_name", "con_codes"]).explode("con_codes")
     ind_map = ind_map.rename({"con_codes": "ts_code", "l1_name": "industry"})
-    print(f"  [industry] {ind_map['industry'].n_unique()} industries, "
-          f"{len(ind_map):,} records")
+    print(
+        f"  [industry] {ind_map['industry'].n_unique()} industries, "
+        f"{len(ind_map):,} records"
+    )
     return ind_map
 
 
@@ -91,33 +95,55 @@ def build_analyst_factors(report_path: Path) -> pl.DataFrame:
     """
     print("  [analyst] loading report_rc_daily.parquet...")
     t0 = time.time()
-    df = pl.read_parquet(report_path,
-                         columns=["report_date", "ts_code", "eps", "rating"])
+    df = pl.read_parquet(
+        report_path, columns=["report_date", "ts_code", "eps", "rating"]
+    )
     df = df.with_columns(pl.col("report_date").cast(pl.Date).alias("date"))
     df = df.filter(pl.col("ts_code").is_not_null())
 
     # 评级映射
     rating_map = {
-        "买入": 5.0, "强烈推荐": 5.0, "推荐": 5.0,
-        "增持": 4.0, "谨慎推荐": 4.0, "优于大市": 4.0, "跑赢行业": 4.0,
-        "中性": 3.0, "持有": 3.0, "同步大市": 3.0,
-        "减持": 2.0, "回避": 2.0, "弱于大市": 2.0,
+        "买入": 5.0,
+        "强烈推荐": 5.0,
+        "推荐": 5.0,
+        "增持": 4.0,
+        "谨慎推荐": 4.0,
+        "优于大市": 4.0,
+        "跑赢行业": 4.0,
+        "中性": 3.0,
+        "持有": 3.0,
+        "同步大市": 3.0,
+        "减持": 2.0,
+        "回避": 2.0,
+        "弱于大市": 2.0,
         "卖出": 1.0,
     }
 
     df = df.with_columns(
-        pl.col("rating").replace_strict(rating_map, default=None)
-        .cast(pl.Float64).alias("rating_num")
+        pl.col("rating")
+        .replace_strict(rating_map, default=None)
+        .cast(pl.Float64)
+        .alias("rating_num")
     )
 
-    daily = df.group_by(["ts_code", "date"]).agg([
-        pl.len().cast(pl.Float64).alias("_report_count_day"),
-        pl.col("eps").drop_nulls().median().cast(pl.Float64).alias("_consensus_eps_day"),
-        pl.col("rating_num").drop_nulls().mean().cast(pl.Float64).alias("_avg_rating_day"),
-    ])
+    daily = df.group_by(["ts_code", "date"]).agg(
+        [
+            pl.len().cast(pl.Float64).alias("_report_count_day"),
+            pl.col("eps")
+            .drop_nulls()
+            .median()
+            .cast(pl.Float64)
+            .alias("_consensus_eps_day"),
+            pl.col("rating_num")
+            .drop_nulls()
+            .mean()
+            .cast(pl.Float64)
+            .alias("_avg_rating_day"),
+        ]
+    )
     daily = daily.sort(["ts_code", "date"])
 
-    print(f"  [analyst] {len(daily):,} stock-days in {time.time()-t0:.1f}s")
+    print(f"  [analyst] {len(daily):,} stock-days in {time.time() - t0:.1f}s")
     return daily
 
 
@@ -130,7 +156,7 @@ def load_stock_data() -> pl.DataFrame:
     print("  [load] reading stock_daily.parquet...")
     t0 = time.time()
     df = pl.read_parquet(STOCK_PATH)
-    print(f"  [load] {len(df):,} rows loaded in {time.time()-t0:.1f}s")
+    print(f"  [load] {len(df):,} rows loaded in {time.time() - t0:.1f}s")
 
     df = df.with_columns(pl.col("trade_date").cast(pl.Date).alias("date"))
 
@@ -158,14 +184,17 @@ def load_stock_data() -> pl.DataFrame:
     # 保留 month 字段, 便于下游报表/调试
     df = df.with_columns(pl.col("date").dt.strftime("%Y-%m").alias("month"))
 
-    print(f"  [load] {df['date'].min()} -> {df['date'].max()}, "
-          f"{df['ts_code'].n_unique()} stocks")
+    print(
+        f"  [load] {df['date'].min()} -> {df['date'].max()}, "
+        f"{df['ts_code'].n_unique()} stocks"
+    )
     return df
 
 
 # ──────────────────────── 5. 组装 ────────────────────────
-def assemble_data(df: pl.DataFrame, universe: pl.DataFrame,
-                  ind_map: pl.DataFrame) -> pl.DataFrame:
+def assemble_data(
+    df: pl.DataFrame, universe: pl.DataFrame, ind_map: pl.DataFrame
+) -> pl.DataFrame:
     print("  [assemble] joining universe + industry...")
     before = df["ts_code"].n_unique()
 
@@ -174,18 +203,21 @@ def assemble_data(df: pl.DataFrame, universe: pl.DataFrame,
     print(f"  [assemble] {before} -> {df['ts_code'].n_unique()} stocks (CSI1000)")
 
     # 行业
-    df = df.join(ind_map.select(["date", "ts_code", "industry"]),
-                 on=["date", "ts_code"], how="left")
+    df = df.join(
+        ind_map.select(["date", "ts_code", "industry"]),
+        on=["date", "ts_code"],
+        how="left",
+    )
     df = df.with_columns(pl.col("industry").fill_null("Unknown"))
 
-    print(f"  [assemble] {df['industry'].n_unique()} industries, "
-          f"{len(df):,} rows")
+    print(f"  [assemble] {df['industry'].n_unique()} industries, {len(df):,} rows")
     return df
 
 
 # ──────────────────────── 5b. 分析师因子滚动窗口 ────────────────────────
-def add_analyst_features(df: pl.DataFrame, sym: str = "ts_code",
-                         window_size: int = ANALYST_WIN) -> pl.DataFrame:
+def add_analyst_features(
+    df: pl.DataFrame, sym: str = "ts_code", window_size: int = ANALYST_WIN
+) -> pl.DataFrame:
     required_defaults = {
         "_report_count_day": pl.lit(0.0, dtype=pl.Float64),
         "_consensus_eps_day": pl.lit(None, dtype=pl.Float64),
@@ -196,29 +228,32 @@ def add_analyst_features(df: pl.DataFrame, sym: str = "ts_code",
         df = df.with_columns(*(required_defaults[name].alias(name) for name in missing))
 
     df = df.with_columns(
-        pl.col("_report_count_day").fill_null(0.0).cast(pl.Float64).alias("_report_count_day"),
+        pl.col("_report_count_day")
+        .fill_null(0.0)
+        .cast(pl.Float64)
+        .alias("_report_count_day"),
         pl.col("_consensus_eps_day").cast(pl.Float64),
         pl.col("_avg_rating_day").cast(pl.Float64),
     )
     df = df.with_columns(
         pl.col("_report_count_day")
-        .rolling_sum(window_size=window_size, min_samples=1).over(sym)
+        .rolling_sum(window_size=window_size, min_samples=1)
+        .over(sym)
         .alias("analyst_coverage_3m"),
         pl.col("_consensus_eps_day")
-        .rolling_mean(window_size=window_size, min_samples=1).over(sym)
+        .rolling_mean(window_size=window_size, min_samples=1)
+        .over(sym)
         .alias("consensus_eps_3m"),
         pl.col("_avg_rating_day")
-        .rolling_mean(window_size=window_size, min_samples=1).over(sym)
+        .rolling_mean(window_size=window_size, min_samples=1)
+        .over(sym)
         .alias("avg_rating_3m"),
     )
-    return (
-        df.with_columns(
-            pl.col("analyst_coverage_3m").fill_null(0.0),
-            pl.col("consensus_eps_3m").fill_null(0.0),
-            pl.col("avg_rating_3m").fill_null(0.0),
-        )
-        .drop(["_report_count_day", "_consensus_eps_day", "_avg_rating_day"])
-    )
+    return df.with_columns(
+        pl.col("analyst_coverage_3m").fill_null(0.0),
+        pl.col("consensus_eps_3m").fill_null(0.0),
+        pl.col("avg_rating_3m").fill_null(0.0),
+    ).drop(["_report_count_day", "_consensus_eps_day", "_avg_rating_day"])
 
 
 # ──────────────────────── 6. 因子计算 ────────────────────────
@@ -242,45 +277,63 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
 
     # 动量 (用前复权价格)
     df = df.with_columns(
-        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_20).over(sym) - 1).alias("momentum_20"),
-        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_5).over(sym) - 1).alias("momentum_5"),
-        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_60).over(sym) - 1).alias("momentum_60"),
+        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_20).over(sym) - 1).alias(
+            "momentum_20"
+        ),
+        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_5).over(sym) - 1).alias(
+            "momentum_5"
+        ),
+        (pl.col("adj_close") / pl.col("adj_close").shift(WIN_60).over(sym) - 1).alias(
+            "momentum_60"
+        ),
     )
 
     # 波动率 + 成交量均值
     df = df.with_columns(
-        pl.col("daily_return").rolling_std(window_size=WIN_20).over(sym).alias("volatility_20"),
+        pl.col("daily_return")
+        .rolling_std(window_size=WIN_20)
+        .over(sym)
+        .alias("volatility_20"),
         pl.col("vol").rolling_mean(window_size=WIN_20).over(sym).alias("turnover_mean"),
     )
 
     # 量价背离
     df = df.with_columns(
-        (-pl.rolling_corr("daily_return", "_vol_ret", window_size=WIN_20).over(sym))
-        .alias("vol_price_div"),
+        (
+            -pl.rolling_corr("daily_return", "_vol_ret", window_size=WIN_20).over(sym)
+        ).alias("vol_price_div"),
     )
 
     # 振幅
     df = df.with_columns(
         ((pl.col("adj_high") - pl.col("adj_low")) / pl.col("adj_close"))
-        .rolling_mean(window_size=WIN_20).over(sym).alias("amplitude_20"),
+        .rolling_mean(window_size=WIN_20)
+        .over(sym)
+        .alias("amplitude_20"),
     )
 
     # 均线偏离
     df = df.with_columns(
-        (pl.col("adj_close") / pl.col("adj_close").rolling_mean(window_size=WIN_20).over(sym) - 1)
-        .alias("close_ma_bias"),
+        (
+            pl.col("adj_close")
+            / pl.col("adj_close").rolling_mean(window_size=WIN_20).over(sym)
+            - 1
+        ).alias("close_ma_bias"),
     )
 
     # 成交量变化
     df = df.with_columns(
-        (pl.col("vol") / pl.col("vol").rolling_mean(window_size=WIN_20).over(sym) - 1)
-        .alias("volume_change"),
+        (
+            pl.col("vol") / pl.col("vol").rolling_mean(window_size=WIN_20).over(sym) - 1
+        ).alias("volume_change"),
     )
 
     # 上影线
     df = df.with_columns(
-        ((pl.col("adj_high") - pl.max_horizontal("adj_open", "adj_close"))
-         / (pl.col("adj_high") - pl.col("adj_low")).clip(lower_bound=1e-8)).alias("upper_shadow"),
+        (
+            (pl.col("adj_high") - pl.max_horizontal("adj_open", "adj_close"))
+            / (pl.col("adj_high") - pl.col("adj_low")).clip(lower_bound=1e-8)
+        ).alias("upper_shadow"),
     )
 
     # 偏度
@@ -289,18 +342,33 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
         pl.col("daily_return").rolling_std(window_size=WIN_20).over(sym).alias("_rs"),
     )
     df = df.with_columns(
-        ((pl.col("daily_return") - pl.col("_rm")) / pl.col("_rs").clip(lower_bound=1e-8))
-        .pow(3).rolling_mean(window_size=WIN_20).over(sym).alias("return_skew"),
+        (
+            (pl.col("daily_return") - pl.col("_rm"))
+            / pl.col("_rs").clip(lower_bound=1e-8)
+        )
+        .pow(3)
+        .rolling_mean(window_size=WIN_20)
+        .over(sym)
+        .alias("return_skew"),
     )
     df = df.drop(["_rm", "_rs"])
 
     # RSI
     df = df.with_columns(
-        pl.col("daily_return").clip(lower_bound=0).rolling_mean(window_size=14).over(sym).alias("_ag"),
-        (-pl.col("daily_return").clip(upper_bound=0)).rolling_mean(window_size=14).over(sym).alias("_al"),
+        pl.col("daily_return")
+        .clip(lower_bound=0)
+        .rolling_mean(window_size=14)
+        .over(sym)
+        .alias("_ag"),
+        (-pl.col("daily_return").clip(upper_bound=0))
+        .rolling_mean(window_size=14)
+        .over(sym)
+        .alias("_al"),
     )
     df = df.with_columns(
-        (100 - 100 / (1 + pl.col("_ag") / pl.col("_al").clip(lower_bound=1e-8))).alias("rsi_14"),
+        (100 - 100 / (1 + pl.col("_ag") / pl.col("_al").clip(lower_bound=1e-8))).alias(
+            "rsi_14"
+        ),
     )
     df = df.drop(["_ag", "_al"])
 
@@ -314,49 +382,70 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
         ).alias("_tr"),
     )
     df = df.with_columns(
-        (pl.col("_tr").rolling_mean(window_size=WIN_20).over(sym) / pl.col("adj_close")).alias("atr_20"),
+        (
+            pl.col("_tr").rolling_mean(window_size=WIN_20).over(sym)
+            / pl.col("adj_close")
+        ).alias("atr_20"),
     )
     df = df.drop(["_pc", "_tr"])
 
     # Amihud (|ret| / amount_千元)
     df = df.with_columns(
         (pl.col("daily_return").abs() / pl.col("amount").clip(lower_bound=1.0) * 1e6)
-        .rolling_mean(window_size=WIN_20).over(sym).alias("amihud_20"),
+        .rolling_mean(window_size=WIN_20)
+        .over(sym)
+        .alias("amihud_20"),
     )
 
     # 下行波动率
     df = df.with_columns(
-        pl.col("daily_return").clip(upper_bound=0).pow(2)
-        .rolling_mean(window_size=WIN_20).over(sym).sqrt().alias("downside_vol"),
+        pl.col("daily_return")
+        .clip(upper_bound=0)
+        .pow(2)
+        .rolling_mean(window_size=WIN_20)
+        .over(sym)
+        .sqrt()
+        .alias("downside_vol"),
     )
 
     # 跳空
     df = df.with_columns(
-        (pl.col("adj_open") / pl.col("adj_close").shift(1).over(sym) - 1).alias("gap_ratio"),
+        (pl.col("adj_open") / pl.col("adj_close").shift(1).over(sym) - 1).alias(
+            "gap_ratio"
+        ),
     )
 
     # 价格加速度
     df = df.with_columns(
-        (pl.col("momentum_5") - pl.col("momentum_5").shift(WIN_5).over(sym)).alias("price_accel"),
+        (pl.col("momentum_5") - pl.col("momentum_5").shift(WIN_5).over(sym)).alias(
+            "price_accel"
+        ),
     )
 
     # 短长期量比
     df = df.with_columns(
-        (pl.col("vol").rolling_mean(window_size=WIN_5).over(sym)
-         / pl.col("vol").rolling_mean(window_size=WIN_20).over(sym).clip(lower_bound=1.0))
-        .alias("vol_ratio_5_20"),
+        (
+            pl.col("vol").rolling_mean(window_size=WIN_5).over(sym)
+            / pl.col("vol")
+            .rolling_mean(window_size=WIN_20)
+            .over(sym)
+            .clip(lower_bound=1.0)
+        ).alias("vol_ratio_5_20"),
     )
 
     # 下影线
     df = df.with_columns(
-        ((pl.min_horizontal("adj_open", "adj_close") - pl.col("adj_low"))
-         / (pl.col("adj_high") - pl.col("adj_low")).clip(lower_bound=1e-8)).alias("lower_shadow"),
+        (
+            (pl.min_horizontal("adj_open", "adj_close") - pl.col("adj_low"))
+            / (pl.col("adj_high") - pl.col("adj_low")).clip(lower_bound=1e-8)
+        ).alias("lower_shadow"),
     )
 
     # ===== Phase 2 新增: 波动率调整动量 =====
     df = df.with_columns(
-        (pl.col("momentum_20") / pl.col("volatility_20").clip(lower_bound=1e-8))
-        .alias("risk_adj_mom_20"),
+        (pl.col("momentum_20") / pl.col("volatility_20").clip(lower_bound=1e-8)).alias(
+            "risk_adj_mom_20"
+        ),
     )
 
     # ===== 分析师因子 (全量日频上 trailing 63 日) =====
@@ -390,24 +479,34 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
 
     # F4. 换手率 20日均值
     df = df.with_columns(
-        pl.col("turnover_rate_f").rolling_mean(window_size=WIN_20).over(sym)
+        pl.col("turnover_rate_f")
+        .rolling_mean(window_size=WIN_20)
+        .over(sym)
         .alias("turn_rate_ma20"),
     )
 
     # F5. PE 变化率 (滞后)
     df = df.with_columns(
         pl.when(pl.col("pe_ttm").shift(WIN_20 + TTM_LAG).over(sym) > 0)
-        .then(pl.col("pe_ttm").shift(TTM_LAG).over(sym)
-              / pl.col("pe_ttm").shift(WIN_20 + TTM_LAG).over(sym) - 1)
+        .then(
+            pl.col("pe_ttm").shift(TTM_LAG).over(sym)
+            / pl.col("pe_ttm").shift(WIN_20 + TTM_LAG).over(sym)
+            - 1
+        )
         .otherwise(0.0)
         .alias("pe_change_20"),
     )
 
     # F6. 换手率变化
     df = df.with_columns(
-        (pl.col("turnover_rate_f")
-         / pl.col("turnover_rate_f").rolling_mean(window_size=WIN_20).over(sym).clip(lower_bound=0.01) - 1)
-        .alias("turn_rate_change"),
+        (
+            pl.col("turnover_rate_f")
+            / pl.col("turnover_rate_f")
+            .rolling_mean(window_size=WIN_20)
+            .over(sym)
+            .clip(lower_bound=0.01)
+            - 1
+        ).alias("turn_rate_change"),
     )
 
     # F7. 市值因子: ln(total_mv)
@@ -422,22 +521,42 @@ def compute_factors(df: pl.DataFrame) -> pl.DataFrame:
 
 
 TECH_FACTORS = [
-    "momentum_20", "momentum_5", "momentum_60",
-    "volatility_20", "turnover_mean", "vol_price_div",
-    "amplitude_20", "close_ma_bias", "volume_change",
-    "upper_shadow", "return_skew",
-    "rsi_14", "atr_20", "amihud_20", "downside_vol",
-    "gap_ratio", "price_accel", "vol_ratio_5_20", "lower_shadow",
+    "momentum_20",
+    "momentum_5",
+    "momentum_60",
+    "volatility_20",
+    "turnover_mean",
+    "vol_price_div",
+    "amplitude_20",
+    "close_ma_bias",
+    "volume_change",
+    "upper_shadow",
+    "return_skew",
+    "rsi_14",
+    "atr_20",
+    "amihud_20",
+    "downside_vol",
+    "gap_ratio",
+    "price_accel",
+    "vol_ratio_5_20",
+    "lower_shadow",
     "risk_adj_mom_20",  # Phase 2 新增
 ]
 
 FUND_FACTORS = [
-    "ep_ttm", "bp", "sp_ttm", "turn_rate_ma20",
-    "pe_change_20", "turn_rate_change", "ln_total_mv",
+    "ep_ttm",
+    "bp",
+    "sp_ttm",
+    "turn_rate_ma20",
+    "pe_change_20",
+    "turn_rate_change",
+    "ln_total_mv",
 ]
 
 ANALYST_FACTORS = [
-    "analyst_coverage_3m", "consensus_eps_3m", "avg_rating_3m",
+    "analyst_coverage_3m",
+    "consensus_eps_3m",
+    "avg_rating_3m",
 ]
 
 ALL_FACTORS = TECH_FACTORS + FUND_FACTORS + ANALYST_FACTORS
@@ -474,15 +593,18 @@ def cross_sectional_rank(df: pl.DataFrame, cols: list[str]) -> pl.DataFrame:
     print(f"  [rank] {len(cols)} factors...")
     for col in cols:
         df = df.with_columns(
-            (pl.col(col).rank(method="average").over("date")
-             / pl.col(col).count().over("date")).alias(f"{col}_rank")
+            (
+                pl.col(col).rank(method="average").over("date")
+                / pl.col(col).count().over("date")
+            ).alias(f"{col}_rank")
         )
     return df
 
 
 # ──────────────────────── 标签: 前向收益 (全量数据) ────────────────────────
-def compute_forward_returns(df: pl.DataFrame,
-                            horizons: tuple[int, ...] = (WIN_10, FORWARD_DAYS)) -> pl.DataFrame:
+def compute_forward_returns(
+    df: pl.DataFrame, horizons: tuple[int, ...] = (WIN_10, FORWARD_DAYS)
+) -> pl.DataFrame:
     """
     用 pct_chg 累计复合收益做前向标签.
     必须在全量股票日频表上计算, 避免 universe filter 造成时序断裂。
@@ -491,26 +613,38 @@ def compute_forward_returns(df: pl.DataFrame,
     sym = "ts_code"
 
     # 累计复合收益: 先计算 ln(1+r) 的滚动和, 再 exp
-    df = df.with_columns(
-        (1 + pl.col("daily_return")).log().alias("_log_ret")
-    )
+    df = df.with_columns((1 + pl.col("daily_return")).log().alias("_log_ret"))
 
     # 向前 FORWARD_DAYS 天的累计收益 = shift(-FORWARD_DAYS) 的累计 - 当前累计
-    df = df.with_columns(
-        pl.col("_log_ret").cum_sum().over(sym).alias("_cum_log_ret")
-    )
+    df = df.with_columns(pl.col("_log_ret").cum_sum().over(sym).alias("_cum_log_ret"))
 
     unique_horizons = sorted(set(horizons))
     for horizon in unique_horizons:
-        col = "label_fwd_return" if horizon == FORWARD_DAYS else f"label_fwd_return_{horizon}"
+        col = (
+            "label_fwd_return"
+            if horizon == FORWARD_DAYS
+            else f"label_fwd_return_{horizon}"
+        )
         df = df.with_columns(
-            ((pl.col("_cum_log_ret").shift(-horizon).over(sym) - pl.col("_cum_log_ret")).exp() - 1)
-            .alias(col)
+            (
+                (
+                    pl.col("_cum_log_ret").shift(-horizon).over(sym)
+                    - pl.col("_cum_log_ret")
+                ).exp()
+                - 1
+            ).alias(col)
         )
 
     df = df.drop(["_log_ret", "_cum_log_ret"])
-    valid = df.filter(pl.col("label_fwd_return").is_not_null())
-    print(f"  [label] {len(valid):,}/{len(df):,} valid for {FORWARD_DAYS}d horizon")
+
+    if "label_fwd_return" in df.columns:
+        valid_col = "label_fwd_return"
+    else:
+        primary_horizon = unique_horizons[0]
+        valid_col = f"label_fwd_return_{primary_horizon}"
+
+    valid = df.filter(pl.col(valid_col).is_not_null())
+    print(f"  [label] {len(valid):,}/{len(df):,} valid for {valid_col}")
     return df
 
 
@@ -521,8 +655,10 @@ def generate_labels(df: pl.DataFrame) -> pl.DataFrame:
     """
     print("  [label] neutralizing 20d forward returns within CSI1000 industries...")
     df = df.with_columns(
-        (pl.col("label_fwd_return") - pl.col("label_fwd_return").mean().over(["date", "industry"]))
-        .alias("label_neutral"),
+        (
+            pl.col("label_fwd_return")
+            - pl.col("label_fwd_return").mean().over(["date", "industry"])
+        ).alias("label_neutral"),
     )
     valid = df.filter(pl.col("label_neutral").is_not_null())
     print(f"  [label] {len(valid):,}/{len(df):,} neutralized")
@@ -530,8 +666,9 @@ def generate_labels(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # ──────────────────────── IC 筛选 ────────────────────────
-def compute_rank_ic(df: pl.DataFrame, factor_cols: list[str],
-                    label_col: str = "label_neutral") -> dict:
+def compute_rank_ic(
+    df: pl.DataFrame, factor_cols: list[str], label_col: str = "label_neutral"
+) -> dict:
     print(f"  [IC] {len(factor_cols)} factors...")
     valid = df.filter(pl.col(label_col).is_not_null())
     for col in factor_cols:
@@ -566,7 +703,9 @@ def compute_rank_ic(df: pl.DataFrame, factor_cols: list[str],
     print("  " + "-" * 54)
     for col, v in sorted(summary.items(), key=lambda x: -abs(x[1]["mean_ic"])):
         tag = "  " if abs(v["mean_ic"]) >= IC_THRESHOLD else "xx"
-        print(f"  {tag} {col:<28s} {v['mean_ic']:>+7.4f} {v['ic_ir']:>7.3f} {v['pct_pos']:>5.1%}")
+        print(
+            f"  {tag} {col:<28s} {v['mean_ic']:>+7.4f} {v['ic_ir']:>7.3f} {v['pct_pos']:>5.1%}"
+        )
 
     return summary
 
@@ -581,15 +720,18 @@ def filter_by_ic(ic_summary: dict) -> list[str]:
 def split(df):
     def _f(d, s, e):
         return d.filter(
-            (pl.col("date") >= pl.lit(s).str.to_date("%Y-%m-%d")) &
-            (pl.col("date") <= pl.lit(e).str.to_date("%Y-%m-%d"))
+            (pl.col("date") >= pl.lit(s).str.to_date("%Y-%m-%d"))
+            & (pl.col("date") <= pl.lit(e).str.to_date("%Y-%m-%d"))
         )
+
     tr = _f(df, TRAIN_START, TRAIN_END)
     va = _f(df, VALID_START, VALID_END)
     te = _f(df, TEST_START, TEST_END)
     for n, d in [("train", tr), ("valid", va), ("test", te)]:
-        print(f"  [split] {n:5s}: {len(d):>8,} rows, "
-              f"{d['date'].min()} -> {d['date'].max()}")
+        print(
+            f"  [split] {n:5s}: {len(d):>8,} rows, "
+            f"{d['date'].min()} -> {d['date'].max()}"
+        )
     return tr, va, te
 
 
@@ -612,49 +754,81 @@ def train_model(Xt, yt, gt, Xv, yv, gv, feat_names):
     ds_t = lgb.Dataset(Xt, label=yt, feature_name=feat_names)
     ds_v = lgb.Dataset(Xv, label=yv, feature_name=feat_names, reference=ds_t)
     p_reg = {
-        "objective": "huber", "metric": "mae",
-        "learning_rate": 0.05, "num_leaves": 63,
-        "min_child_samples": 30, "feature_fraction": 0.75,
-        "bagging_fraction": 0.75, "bagging_freq": 3,
-        "lambda_l1": 0.01, "lambda_l2": 0.1,
-        "max_depth": 7, "verbose": -1, "seed": 42,
+        "objective": "huber",
+        "metric": "mae",
+        "learning_rate": 0.05,
+        "num_leaves": 63,
+        "min_child_samples": 30,
+        "feature_fraction": 0.75,
+        "bagging_fraction": 0.75,
+        "bagging_freq": 3,
+        "lambda_l1": 0.01,
+        "lambda_l2": 0.1,
+        "max_depth": 7,
+        "verbose": -1,
+        "seed": 42,
     }
-    m_reg = lgb.train(p_reg, ds_t, num_boost_round=2000,
-                      valid_sets=[ds_t, ds_v], valid_names=["train", "valid"],
-                      callbacks=[lgb.log_evaluation(200),
-                                 lgb.early_stopping(100, first_metric_only=True)])
+    m_reg = lgb.train(
+        p_reg,
+        ds_t,
+        num_boost_round=2000,
+        valid_sets=[ds_t, ds_v],
+        valid_names=["train", "valid"],
+        callbacks=[
+            lgb.log_evaluation(200),
+            lgb.early_stopping(100, first_metric_only=True),
+        ],
+    )
 
     # LambdaRank
     print("  --- LambdaRank ---")
+
     def disc(y, groups):
         out = np.zeros_like(y, dtype=np.int32)
         i = 0
         for g in groups:
-            r = stats.rankdata(y[i:i+g], method="average") / g * 5
-            out[i:i+g] = np.clip(r.astype(np.int32), 0, 4)
+            r = stats.rankdata(y[i : i + g], method="average") / g * 5
+            out[i : i + g] = np.clip(r.astype(np.int32), 0, 4)
             i += g
         return out
 
     ds_tr = lgb.Dataset(Xt, label=disc(yt, gt), group=gt, feature_name=feat_names)
-    ds_vr = lgb.Dataset(Xv, label=disc(yv, gv), group=gv, feature_name=feat_names, reference=ds_tr)
+    ds_vr = lgb.Dataset(
+        Xv, label=disc(yv, gv), group=gv, feature_name=feat_names, reference=ds_tr
+    )
     p_rank = {
-        "objective": "lambdarank", "metric": "ndcg", "eval_at": [5, 20],
-        "learning_rate": 0.05, "num_leaves": 63,
-        "min_child_samples": 30, "feature_fraction": 0.75,
-        "bagging_fraction": 0.75, "bagging_freq": 3,
-        "lambda_l1": 0.01, "lambda_l2": 0.1,
-        "max_depth": 7, "verbose": -1, "seed": 42,
+        "objective": "lambdarank",
+        "metric": "ndcg",
+        "eval_at": [5, 20],
+        "learning_rate": 0.05,
+        "num_leaves": 63,
+        "min_child_samples": 30,
+        "feature_fraction": 0.75,
+        "bagging_fraction": 0.75,
+        "bagging_freq": 3,
+        "lambda_l1": 0.01,
+        "lambda_l2": 0.1,
+        "max_depth": 7,
+        "verbose": -1,
+        "seed": 42,
     }
-    m_rank = lgb.train(p_rank, ds_tr, num_boost_round=2000,
-                       valid_sets=[ds_tr, ds_vr], valid_names=["train", "valid"],
-                       callbacks=[lgb.log_evaluation(200),
-                                  lgb.early_stopping(100, first_metric_only=True)])
+    m_rank = lgb.train(
+        p_rank,
+        ds_tr,
+        num_boost_round=2000,
+        valid_sets=[ds_tr, ds_vr],
+        valid_names=["train", "valid"],
+        callbacks=[
+            lgb.log_evaluation(200),
+            lgb.early_stopping(100, first_metric_only=True),
+        ],
+    )
 
     def eval_ic(pred, y_true, groups):
         ics, i = [], 0
         for g in groups:
             if g >= 20:
-                c, _ = stats.spearmanr(pred[i:i+g], y_true[i:i+g])
+                c, _ = stats.spearmanr(pred[i : i + g], y_true[i : i + g])
                 if not np.isnan(c):
                     ics.append(c)
             i += g
@@ -688,12 +862,15 @@ def get_backtest_return_config(freq: str) -> tuple[str, int]:
 
 def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
     return_col, holding_days = get_backtest_return_config(freq)
-    print(f"\n  [bt] top-{top_n}, {freq}, horizon={holding_days}d, cost={COST_BPS}bps/side")
+    print(
+        f"\n  [bt] top-{top_n}, {freq}, horizon={holding_days}d, cost={COST_BPS}bps/side"
+    )
     tc = test_df.filter(pl.col(return_col).is_not_null())
     for c in feat_cols:
         tc = tc.filter(pl.col(c).is_not_null())
     if len(tc) == 0:
-        print("  No data!"); return None
+        print("  No data!")
+        return None
 
     scores = model.predict(tc.select(feat_cols).to_numpy().astype(np.float32))
     tc = tc.with_columns(pl.Series("score", scores))
@@ -703,7 +880,12 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
         rb_dates = [dates[i] for i in range(0, len(dates), 10)]
     else:
         tc2 = tc.with_columns(pl.col("date").dt.strftime("%Y-%m").alias("m"))
-        rb_dates = tc2.group_by("m").agg(pl.col("date").min().alias("d")).sort("m")["d"].to_list()
+        rb_dates = (
+            tc2.group_by("m")
+            .agg(pl.col("date").min().alias("d"))
+            .sort("m")["d"]
+            .to_list()
+        )
 
     results = []
     prev_holdings = set()
@@ -728,11 +910,18 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
         br = float(day[return_col].mean())
         ls = float(top[return_col].mean() - bot[return_col].mean())
 
-        results.append({"date": str(d), "port": pr, "bench": br,
-                        "excess": pr - br, "ls": ls,
-                        "turnover": round(turnover, 2),
-                        "cost": round(cost * 100, 2),  # 百分比
-                        "top5": top["ts_code"].head(5).to_list()})
+        results.append(
+            {
+                "date": str(d),
+                "port": pr,
+                "bench": br,
+                "excess": pr - br,
+                "ls": ls,
+                "turnover": round(turnover, 2),
+                "cost": round(cost * 100, 2),  # 百分比
+                "top5": top["ts_code"].head(5).to_list(),
+            }
+        )
         prev_holdings = cur_holdings
 
     if not results:
@@ -756,37 +945,57 @@ def backtest(test_df, model, feat_cols, top_n=30, freq="monthly"):
     avg_cost = np.mean([r["cost"] for r in results])
     avg_turnover = np.mean([r["turnover"] for r in results])
 
-    print(f"\n  {'='*65}")
-    print(f"  {freq.upper()} TOP-{top_n} RESULTS  (CSI1000, horizon={holding_days}d, cost={COST_BPS}bps)")
-    print(f"  {'='*65}")
+    print(f"\n  {'=' * 65}")
+    print(
+        f"  {freq.upper()} TOP-{top_n} RESULTS  (CSI1000, horizon={holding_days}d, cost={COST_BPS}bps)"
+    )
+    print(f"  {'=' * 65}")
     print(f"  Portfolio:  {cum_p:>+8.2%}   Benchmark: {cum_b:>+8.2%}")
     print(f"  Excess:     {cum_p - cum_b:>+8.2%}   Long-Short: {cum_ls:>+8.2%}")
     print(f"  Win rate:   {wr:>8.1%}   Max DD:     {mdd:>8.2%}")
     print(f"  Sharpe:     {sharpe:>8.2f}   Info Ratio: {ir:>8.2f}")
     print(f"  Ann. Ret:   {ann_r:>8.2%}   Ann. Vol:   {ann_v:>8.2%}")
     print(f"  Avg Turn:   {avg_turnover:>8.1%}   Avg Cost:   {avg_cost:>7.2f}%")
-    print(f"  {'='*65}")
+    print(f"  {'=' * 65}")
 
     print(f"\n  Date          Port     Bench    Excess   L/S      Turn  Cost")
-    print(f"  {'-'*70}")
+    print(f"  {'-' * 70}")
     for r in results:
         f = "+" if r["excess"] > 0 else " "
-        print(f"  {r['date']}  {r['port']:>+6.2%}  {r['bench']:>+6.2%}  "
-              f"{f}{r['excess']:>+5.2%}  {r['ls']:>+6.2%}  "
-              f"{r['turnover']:>4.0%}  {r['cost']:>5.2f}%")
+        print(
+            f"  {r['date']}  {r['port']:>+6.2%}  {r['bench']:>+6.2%}  "
+            f"{f}{r['excess']:>+5.2%}  {r['ls']:>+6.2%}  "
+            f"{r['turnover']:>4.0%}  {r['cost']:>5.2f}%"
+        )
 
-    out = {"config": {"freq": freq, "top_n": top_n, "n_factors": len(feat_cols),
-                      "universe": "CSI1000", "industry": "CITIC_L1",
-                      "cost_bps": COST_BPS, "ttm_lag": TTM_LAG,
-                      "holding_days": holding_days, "return_col": return_col},
-           "summary": {"cum_port": round(cum_p, 4), "cum_bench": round(cum_b, 4),
-                        "excess": round(cum_p - cum_b, 4), "long_short": round(cum_ls, 4),
-                        "win_rate": round(float(wr), 4), "sharpe": round(float(sharpe), 4),
-                        "max_dd": round(float(mdd), 4), "ir": round(float(ir), 4),
-                        "ann_return": round(float(ann_r), 4), "ann_vol": round(float(ann_v), 4),
-                        "avg_turnover": round(float(avg_turnover), 4),
-                        "avg_cost_pct": round(float(avg_cost), 4)},
-           "periods": results}
+    out = {
+        "config": {
+            "freq": freq,
+            "top_n": top_n,
+            "n_factors": len(feat_cols),
+            "universe": "CSI1000",
+            "industry": "CITIC_L1",
+            "cost_bps": COST_BPS,
+            "ttm_lag": TTM_LAG,
+            "holding_days": holding_days,
+            "return_col": return_col,
+        },
+        "summary": {
+            "cum_port": round(cum_p, 4),
+            "cum_bench": round(cum_b, 4),
+            "excess": round(cum_p - cum_b, 4),
+            "long_short": round(cum_ls, 4),
+            "win_rate": round(float(wr), 4),
+            "sharpe": round(float(sharpe), 4),
+            "max_dd": round(float(mdd), 4),
+            "ir": round(float(ir), 4),
+            "ann_return": round(float(ann_r), 4),
+            "ann_vol": round(float(ann_v), 4),
+            "avg_turnover": round(float(avg_turnover), 4),
+            "avg_cost_pct": round(float(avg_cost), 4),
+        },
+        "periods": results,
+    }
     with open(OUTPUT_DIR / f"bt_{freq}.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
     return out
@@ -837,7 +1046,9 @@ def main():
     df = assemble_data(df, universe, ind_map)
 
     # Update factor list with value_score
-    all_factors_with_pca = [f for f in ALL_FACTORS if f not in ("ep_ttm", "bp", "sp_ttm")]
+    all_factors_with_pca = [
+        f for f in ALL_FACTORS if f not in ("ep_ttm", "bp", "sp_ttm")
+    ]
     all_factors_with_pca.append("value_score")
 
     # 7. Rank — 在 CSI1000 截面内做 rank
@@ -875,13 +1086,13 @@ def main():
     backtest(te, model, kept, TOP_N, "biweekly")
 
     elapsed = time.time() - t0
-    print(f"\n{'='*68}")
+    print(f"\n{'=' * 68}")
     print(f"  v5.2 done! {elapsed:.0f}s, model={model_name}")
     print(f"  output: {OUTPUT_DIR}")
     print(f"  factors: {len(kept)} (w/ PCA value_score + analyst + risk_adj_mom)")
     print(f"  TTM lag: {TTM_LAG}d, cost: {COST_BPS}bps/side")
     print(f"  FIX: analyst factors + forward labels computed on ALL stocks first")
-    print(f"{'='*68}")
+    print(f"{'=' * 68}")
 
 
 if __name__ == "__main__":

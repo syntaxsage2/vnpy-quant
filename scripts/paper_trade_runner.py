@@ -17,10 +17,11 @@ ROOT_DIR: Path = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from scripts.paper_trade_common import DEFAULT_PAPER_ROOT, ensure_paper_dirs, load_state
+from scripts.paper_trade_common import ensure_paper_dirs, load_state
+from scripts.paper_trade_config import DEFAULT_STRATEGY, resolve_strategy_config, strategy_choices
 from scripts.paper_trade_execute import STOCK_PATH, execute_paper_trade
 from scripts.paper_trade_mark_to_market import mark_to_market
-from scripts.paper_trade_prepare import OUTPUT_DIR, prepare_paper_trade
+from scripts.paper_trade_prepare import prepare_paper_trade
 from scripts.paper_trade_reconcile import reconcile_paper_trade
 
 
@@ -29,9 +30,15 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run the appropriate paper-trading step based on current phase and state."
     )
-    parser.add_argument("--paper-root", type=Path, default=DEFAULT_PAPER_ROOT)
+    parser.add_argument(
+        "--strategy",
+        choices=strategy_choices(),
+        default=DEFAULT_STRATEGY,
+        help="Named strategy preset for paper_root/signal_name/rebalance_csv defaults.",
+    )
+    parser.add_argument("--paper-root", type=Path, default=None)
     parser.add_argument("--state-path", type=Path, default=None)
-    parser.add_argument("--signal-name", type=str, default="v5_top30_monthly_v4a")
+    parser.add_argument("--signal-name", type=str, default=None)
     parser.add_argument("--stock-path", type=Path, default=STOCK_PATH)
     parser.add_argument("--rebalance-csv", type=Path, default=None)
     parser.add_argument(
@@ -398,12 +405,18 @@ def run_paper_trade_runner(
 def main() -> None:
     """CLI entry point."""
     args = parse_args()
-    rebalance_csv = args.rebalance_csv or (OUTPUT_DIR / f"{args.signal_name}_rebalance.csv")
+    strategy_config = resolve_strategy_config(
+        args.strategy,
+        paper_root=args.paper_root,
+        signal_name=args.signal_name,
+        rebalance_csv=args.rebalance_csv,
+    )
+    rebalance_csv = Path(strategy_config["rebalance_csv"])
 
     result = run_paper_trade_runner(
-        paper_root=args.paper_root,
+        paper_root=Path(strategy_config["paper_root"]),
         state_path=args.state_path,
-        signal_name=args.signal_name,
+        signal_name=str(strategy_config["signal_name"]),
         stock_path=args.stock_path,
         rebalance_csv=rebalance_csv,
         phase=args.phase,

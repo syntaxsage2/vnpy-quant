@@ -18,7 +18,6 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from scripts.paper_trade_common import (
-    DEFAULT_PAPER_ROOT,
     ensure_paper_dirs,
     load_daily_market_snapshot,
     load_state,
@@ -26,6 +25,7 @@ from scripts.paper_trade_common import (
     save_state,
     vt_symbol_to_ts_code,
 )
+from scripts.paper_trade_config import DEFAULT_STRATEGY, resolve_strategy_config, strategy_choices
 
 
 STOCK_PATH: Path = ROOT_DIR / "data" / "stock_daily.parquet"
@@ -47,9 +47,15 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Mark Phase 5 paper-trading positions to market using close prices."
     )
-    parser.add_argument("--paper-root", type=Path, default=DEFAULT_PAPER_ROOT)
+    parser.add_argument(
+        "--strategy",
+        choices=strategy_choices(),
+        default=DEFAULT_STRATEGY,
+        help="Named strategy preset for paper_root/signal_name defaults.",
+    )
+    parser.add_argument("--paper-root", type=Path, default=None)
     parser.add_argument("--state-path", type=Path, default=None)
-    parser.add_argument("--signal-name", type=str, default="v5_top30_monthly_v4a")
+    parser.add_argument("--signal-name", type=str, default=None)
     parser.add_argument("--stock-path", type=Path, default=STOCK_PATH)
     parser.add_argument(
         "--mark-date",
@@ -243,9 +249,14 @@ def mark_to_market(
 def main() -> None:
     """CLI entry point."""
     args = parse_args()
-    result = mark_to_market(
+    strategy_config = resolve_strategy_config(
+        args.strategy,
         paper_root=args.paper_root,
         signal_name=args.signal_name,
+    )
+    result = mark_to_market(
+        paper_root=Path(strategy_config["paper_root"]),
+        signal_name=str(strategy_config["signal_name"]),
         stock_path=args.stock_path,
         mark_date=args.mark_date,
         state_path=args.state_path,

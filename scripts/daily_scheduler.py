@@ -41,14 +41,18 @@ LOG_DIR.mkdir(parents=True, exist_ok=True)
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from scripts.paper_trade_config import DEFAULT_STRATEGY, resolve_strategy_config, strategy_choices
+
 # ==================== 配置 ====================
-SIGNAL_NAME = "v5_top30_monthly_v4a"
-PAPER_ROOT = ROOT_DIR / "research_lab" / "paper_trading"
-STATE_PATH = PAPER_ROOT / "state" / "latest_state.json"
 STOCK_PATH = ROOT_DIR / "data" / "stock_daily.parquet"
-REBALANCE_CSV = ROOT_DIR / "research_lab" / "ml_output_v5" / f"{SIGNAL_NAME}_rebalance.csv"
 TUSHARE_TOKEN = "009c49c7abe2f2bd16c823d4d8407f7e7fcbbc1883bf50eaae90ae5f"
 DATA_DIR = ROOT_DIR / "data"
+INITIAL_CAPITAL = 1_000_000
+TOP_N = 30
+CASH_RATIO = 0.98
+MIN_VOLUME = 100
+BUY_COMMISSION_RATE = 0.0015
+SELL_COMMISSION_RATE = 0.0015
 
 # ==================== A 股交易日历 (Tushare) ====================
 _trade_cal_cache: set[date] | None = None
@@ -128,6 +132,25 @@ def get_today_tushare_date() -> str:
     return date.today().strftime("%Y%m%d")
 
 
+def _strategy_keys(strategy: str) -> list[str]:
+    """Expand strategy selector into concrete strategy keys."""
+    return list(strategy_choices()) if strategy == "both" else [strategy]
+
+
+def _strategy_runtime(strategy: str) -> dict[str, Any]:
+    """Resolve runtime paths and metadata for one strategy."""
+    config = resolve_strategy_config(strategy)
+    paper_root = Path(config["paper_root"])
+    return {
+        "strategy": strategy,
+        "label": str(config["label"]),
+        "signal_name": str(config["signal_name"]),
+        "paper_root": paper_root,
+        "state_path": paper_root / "state" / "latest_state.json",
+        "rebalance_csv": Path(config["rebalance_csv"]),
+    }
+
+
 # ==================== 日志 ====================
 class DualLogger:
     """同时输出到 stdout 和日志文件"""
@@ -186,7 +209,7 @@ def step_update(trade_date: str | None = None) -> dict[str, Any]:
 
 
 # ==================== Step 2: 收盘处理 ====================
-def step_close(trade_date: str | None = None) -> dict[str, Any]:
+def step_close(trade_date: str | None = None, strategy: str = DEFAULT_STRATEGY) -> dict[str, Any]:
     """
     调用 paper_trade_runner --phase close 执行:
       - mark-to-market (用收盘价更新持仓市值)
@@ -202,42 +225,51 @@ def step_close(trade_date: str | None = None) -> dict[str, Any]:
     print(f"  [SCHEDULER] 时间: {datetime.now().isoformat(timespec='seconds')}")
     print(f"{'='*60}\n")
 
-    try:
-        result = run_paper_trade_runner(
-            paper_root=PAPER_ROOT,
-            state_path=STATE_PATH,
-            signal_name=SIGNAL_NAME,
-            stock_path=STOCK_PATH,
-            rebalance_csv=REBALANCE_CSV,
-            phase="close",
-            now_value="",
-            trade_date=td,
-            disable_prepare=False,
-            initial_capital=1_000_000,
-            top_n=30,
-            cash_ratio=0.98,
-            min_volume=100,
-            buy_commission_rate=0.0015,
-            sell_commission_rate=0.0015,
-        )
-        # 打印结果
-        print(f"\n[runner] phase: {result['phase']}  trade_date: {result['trade_date']}")
-        for action in result["actions"]:
-            status_emoji = "✅" if action["status"] == "executed" else "⏭️"
-            print(f"  {status_emoji} {action['action']}: {action['status']}"
-                  + (f" ({action['reason']})" if action.get("reason") else ""))
+    results: dict[str, Any] = {}
+    for strategy_key in _strategy_keys(strategy):
+        runtime = _strategy_runtime(strategy_key)
+        print(f"\n  [SCHEDULER] 策略: {runtime['label']}  signal={runtime['signal_name']}")
+        try:
+            result = run_paper_trade_runner(
+                paper_root=runtime["paper_root"],
+                state_path=runtime["state_path"],
+                signal_name=runtime["signal_name"],
+                stock_path=STOCK_PATH,
+                rebalance_csv=runtime["rebalance_csv"],
+                phase="close",
+                now_value="",
+                trade_date=td,
+                disable_prepare=False,
+                initial_capital=INITIAL_CAPITAL,
+                top_n=TOP_N,
+                cash_ratio=CASH_RATIO,
+                min_volume=MIN_VOLUME,
+                buy_commission_rate=BUY_COMMISSION_RATE,
+                sell_commission_rate=SELL_COMMISSION_RATE,
+            )
+            print(f"\n[runner:{strategy_key}] phase: {result['phase']}  trade_date: {result['trade_date']}")
+            for action in result["actions"]:
+                status_emoji = "✅" if action["status"] == "executed" else "⏭️"
+                print(
+                    f"  {status_emoji} {action['action']}: {action['status']}"
+                    + (f" ({action['reason']})" if action.get("reason") else "")
+                )
+            results[strategy_key] = {"status": "success", "runner_result": result}
+        except Exception as e:
+            results[strategy_key] = {
+                "status": "error",
+                "error": str(e),
+                "traceback": traceback.format_exc(),
+            }
+            print(f"\n  [ERROR] 收盘处理失败 [{strategy_key}]: {e}")
+            traceback.print_exc()
 
-        return {"step": "close", "status": "success", "runner_result": result}
-    except Exception as e:
-        result = {"step": "close", "status": "error", "error": str(e),
-                  "traceback": traceback.format_exc()}
-        print(f"\n  [ERROR] 收盘处理失败: {e}")
-        traceback.print_exc()
-        return result
+    overall = "success" if all(item["status"] == "success" for item in results.values()) else "partial"
+    return {"step": "close", "status": overall, "results": results}
 
 
 # ==================== Step 3: 开盘执行 ====================
-def step_execute(trade_date: str | None = None) -> dict[str, Any]:
+def step_execute(trade_date: str | None = None, strategy: str = DEFAULT_STRATEGY) -> dict[str, Any]:
     """
     调用 paper_trade_runner --phase execute 执行:
       - 如果有 pending_plan 且 execution_date == 今天, 则执行交易
@@ -251,41 +283,51 @@ def step_execute(trade_date: str | None = None) -> dict[str, Any]:
     print(f"  [SCHEDULER] 时间: {datetime.now().isoformat(timespec='seconds')}")
     print(f"{'='*60}\n")
 
-    try:
-        result = run_paper_trade_runner(
-            paper_root=PAPER_ROOT,
-            state_path=STATE_PATH,
-            signal_name=SIGNAL_NAME,
-            stock_path=STOCK_PATH,
-            rebalance_csv=REBALANCE_CSV,
-            phase="execute",
-            now_value="",
-            trade_date=td,
-            disable_prepare=False,
-            initial_capital=1_000_000,
-            top_n=30,
-            cash_ratio=0.98,
-            min_volume=100,
-            buy_commission_rate=0.0015,
-            sell_commission_rate=0.0015,
-        )
-        print(f"\n[runner] phase: {result['phase']}  trade_date: {result['trade_date']}")
-        for action in result["actions"]:
-            status_emoji = "✅" if action["status"] == "executed" else "⏭️"
-            print(f"  {status_emoji} {action['action']}: {action['status']}"
-                  + (f" ({action.get('reason', '')})" if action.get("reason") else ""))
+    results: dict[str, Any] = {}
+    for strategy_key in _strategy_keys(strategy):
+        runtime = _strategy_runtime(strategy_key)
+        print(f"\n  [SCHEDULER] 策略: {runtime['label']}  signal={runtime['signal_name']}")
+        try:
+            result = run_paper_trade_runner(
+                paper_root=runtime["paper_root"],
+                state_path=runtime["state_path"],
+                signal_name=runtime["signal_name"],
+                stock_path=STOCK_PATH,
+                rebalance_csv=runtime["rebalance_csv"],
+                phase="execute",
+                now_value="",
+                trade_date=td,
+                disable_prepare=False,
+                initial_capital=INITIAL_CAPITAL,
+                top_n=TOP_N,
+                cash_ratio=CASH_RATIO,
+                min_volume=MIN_VOLUME,
+                buy_commission_rate=BUY_COMMISSION_RATE,
+                sell_commission_rate=SELL_COMMISSION_RATE,
+            )
+            print(f"\n[runner:{strategy_key}] phase: {result['phase']}  trade_date: {result['trade_date']}")
+            for action in result["actions"]:
+                status_emoji = "✅" if action["status"] == "executed" else "⏭️"
+                print(
+                    f"  {status_emoji} {action['action']}: {action['status']}"
+                    + (f" ({action.get('reason', '')})" if action.get("reason") else "")
+                )
+            results[strategy_key] = {"status": "success", "runner_result": result}
+        except Exception as e:
+            results[strategy_key] = {
+                "status": "error",
+                "error": str(e),
+                "traceback": traceback.format_exc(),
+            }
+            print(f"\n  [ERROR] 开盘执行失败 [{strategy_key}]: {e}")
+            traceback.print_exc()
 
-        return {"step": "execute", "status": "success", "runner_result": result}
-    except Exception as e:
-        result = {"step": "execute", "status": "error", "error": str(e),
-                  "traceback": traceback.format_exc()}
-        print(f"\n  [ERROR] 开盘执行失败: {e}")
-        traceback.print_exc()
-        return result
+    overall = "success" if all(item["status"] == "success" for item in results.values()) else "partial"
+    return {"step": "execute", "status": overall, "results": results}
 
 
 # ==================== all-close: Step 1 + Step 2 ====================
-def step_all_close(trade_date: str | None = None) -> dict[str, Any]:
+def step_all_close(trade_date: str | None = None, strategy: str = "both") -> dict[str, Any]:
     """收盘后一键执行: 先更新数据, 再跑收盘处理"""
     td_tushare = (trade_date or get_today_tushare_date())
     td_iso = (
@@ -309,15 +351,16 @@ def step_all_close(trade_date: str | None = None) -> dict[str, Any]:
     time.sleep(2)
 
     # Step 2: 收盘处理
-    r2 = step_close(td_iso)
+    r2 = step_close(td_iso, strategy)
     results["close"] = r2
 
     # Step 3: 刷新 Dashboard 数据
     try:
-        from scripts.generate_dashboard_data import generate_dashboard_data
+        from scripts.generate_dashboard_bundle import generate_strategy_dashboard
         print(f"\n  [SCHEDULER] 刷新 Dashboard 数据...")
-        generate_dashboard_data()
-        results["dashboard"] = {"status": "success"}
+        for strategy_key in _strategy_keys(strategy):
+            generate_strategy_dashboard(strategy_key, ROOT_DIR / "research_lab" / "paper_trading" / "dashboard")
+        results["dashboard"] = {"status": "success", "strategies": _strategy_keys(strategy)}
     except Exception as e:
         print(f"\n  [WARN] Dashboard 数据刷新失败 (非关键): {e}")
         results["dashboard"] = {"status": "error", "error": str(e)}
@@ -338,7 +381,7 @@ def step_all_close(trade_date: str | None = None) -> dict[str, Any]:
 
 
 # ==================== status: 查看当前状态 ====================
-def step_status() -> dict[str, Any]:
+def step_status(strategy: str = "both") -> dict[str, Any]:
     """打印当前系统状态"""
     print(f"\n{'='*60}")
     print(f"  [SCHEDULER] 系统状态检查")
@@ -346,32 +389,33 @@ def step_status() -> dict[str, Any]:
     print(f"  今天是否交易日: {'是' if is_trading_day() else '否'}")
     print(f"{'='*60}\n")
 
-    # 1. 检查 state 文件
-    if STATE_PATH.exists():
-        with open(STATE_PATH, "r", encoding="utf-8") as f:
-            state = json.load(f)
+    for strategy_key in _strategy_keys(strategy):
+        runtime = _strategy_runtime(strategy_key)
+        print(f"\n  📊 策略[{strategy_key}]: {runtime['signal_name']}")
+        if runtime["state_path"].exists():
+            with open(runtime["state_path"], "r", encoding="utf-8") as f:
+                state = json.load(f)
 
-        account = state.get("account", {})
-        pending = state.get("pending_plan", {})
-        positions = state.get("positions", [])
+            account = state.get("account", {})
+            pending = state.get("pending_plan", {}) or {}
+            positions = state.get("positions", [])
 
-        print(f"  📊 策略: {state.get('strategy', {}).get('signal_name', '?')}")
-        print(f"  📅 状态日期: {state.get('as_of_date', '?')}")
-        print(f"  💰 总资产: ¥{account.get('total_equity', 0):,.2f}")
-        print(f"  💵 现金: ¥{account.get('cash', 0):,.2f}")
-        print(f"  📈 持仓市值: ¥{account.get('holding_value', 0):,.2f}")
-        print(f"  📉 NAV: {account.get('nav', 0):.4f}")
-        print(f"  🏦 持仓数: {len(positions)} 只")
+            print(f"  📅 状态日期: {state.get('as_of_date', '?')}")
+            print(f"  💰 总资产: ¥{account.get('total_equity', 0):,.2f}")
+            print(f"  💵 现金: ¥{account.get('cash', 0):,.2f}")
+            print(f"  📈 持仓市值: ¥{account.get('holding_value', 0):,.2f}")
+            print(f"  📉 NAV: {account.get('nav', 0):.4f}")
+            print(f"  🏦 持仓数: {len(positions)} 只")
 
-        if pending:
-            print(f"\n  📋 Pending Plan:")
-            print(f"     状态: {pending.get('status', '?')}")
-            print(f"     执行日: {pending.get('execution_date', '?')}")
-            print(f"     买入: {pending.get('planned_buy_count', 0)}")
-            print(f"     卖出: {pending.get('planned_sell_count', 0)}")
-            print(f"     持有: {pending.get('planned_hold_count', 0)}")
-    else:
-        print("  ⚠️  状态文件不存在!")
+            if pending:
+                print(f"\n  📋 Pending Plan:")
+                print(f"     状态: {pending.get('status', '?')}")
+                print(f"     执行日: {pending.get('execution_date', '?')}")
+                print(f"     买入: {pending.get('planned_buy_count', 0)}")
+                print(f"     卖出: {pending.get('planned_sell_count', 0)}")
+                print(f"     持有: {pending.get('planned_hold_count', 0)}")
+        else:
+            print(f"  ⚠️  状态文件不存在: {runtime['state_path']}")
 
     # 2. 检查数据时效
     import polars as pl
@@ -408,7 +452,7 @@ def step_status() -> dict[str, Any]:
 
 
 # ==================== dry-run ====================
-def step_dry_run(trade_date: str | None = None) -> dict[str, Any]:
+def step_dry_run(trade_date: str | None = None, strategy: str = "both") -> dict[str, Any]:
     """空跑模式: 只打印计划, 不执行"""
     td = trade_date or get_today_trade_date()
     print(f"\n{'='*60}")
@@ -424,15 +468,17 @@ def step_dry_run(trade_date: str | None = None) -> dict[str, Any]:
     now_hour = datetime.now().hour
     if now_hour < 12:
         print("  📋 当前为上午, 预计执行:")
-        print("     [09:20] Step 3: execute (开盘执行)")
-        print(f"             paper_trade_runner --phase execute --trade-date {td}")
+        for strategy_key in _strategy_keys(strategy):
+            print(f"     [09:20] Step 3: execute ({strategy_key})")
+            print(f"             paper_trade_runner --strategy {strategy_key} --phase execute --trade-date {td}")
     else:
         print("  📋 当前为下午, 预计执行:")
         td_ts = td.replace("-", "")
         print(f"     [17:00] Step 1: update (数据更新)")
         print(f"             tushare_daily_updater --date {td_ts}")
-        print(f"     [17:15] Step 2: close (收盘处理)")
-        print(f"             paper_trade_runner --phase close --trade-date {td}")
+        for strategy_key in _strategy_keys(strategy):
+            print(f"     [17:15] Step 2: close ({strategy_key})")
+            print(f"             paper_trade_runner --strategy {strategy_key} --phase close --trade-date {td}")
 
     print()
     return {"step": "dry-run", "status": "success"}
@@ -460,6 +506,12 @@ def parse_args() -> argparse.Namespace:
         help="要执行的步骤",
     )
     parser.add_argument(
+        "--strategy",
+        choices=strategy_choices(include_both=True),
+        default="both",
+        help="目标策略: monthly / biweekly / both.",
+    )
+    parser.add_argument(
         "--trade-date",
         type=str,
         default="",
@@ -481,6 +533,7 @@ def parse_args() -> argparse.Namespace:
 def main():
     args = parse_args()
     step = args.step
+    strategy = args.strategy
     trade_date = args.trade_date or None
 
     # 非状态/空跑步骤, 检查交易日
@@ -496,7 +549,8 @@ def main():
         print(f"[SCHEDULER] 日志: {log_path}")
 
     # 记录结果
-    result_path = LOG_DIR / f"{date.today().isoformat()}_{step}_result.json"
+    result_suffix = strategy if step != "update" else "market"
+    result_path = LOG_DIR / f"{date.today().isoformat()}_{step}_{result_suffix}_result.json"
 
     start_time = time.time()
     print(f"[SCHEDULER] 开始: {step}  时间: {datetime.now().isoformat(timespec='seconds')}")
@@ -505,15 +559,15 @@ def main():
     if step == "update":
         result = step_update(trade_date)
     elif step == "close":
-        result = step_close(trade_date)
+        result = step_close(trade_date, strategy)
     elif step == "execute":
-        result = step_execute(trade_date)
+        result = step_execute(trade_date, strategy)
     elif step == "all-close":
-        result = step_all_close(trade_date)
+        result = step_all_close(trade_date, strategy)
     elif step == "status":
-        result = step_status()
+        result = step_status(strategy)
     elif step == "dry-run":
-        result = step_dry_run(trade_date)
+        result = step_dry_run(trade_date, strategy)
     else:
         print(f"[SCHEDULER] 未知步骤: {step}")
         sys.exit(1)

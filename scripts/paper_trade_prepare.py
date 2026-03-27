@@ -14,7 +14,6 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from scripts.paper_trade_common import (
-    DEFAULT_PAPER_ROOT,
     attach_pending_plan,
     build_order_plan,
     ensure_paper_dirs,
@@ -22,9 +21,7 @@ from scripts.paper_trade_common import (
     load_state,
     save_state,
 )
-
-
-OUTPUT_DIR: Path = ROOT_DIR / "research_lab" / "ml_output_v5"
+from scripts.paper_trade_config import DEFAULT_STRATEGY, resolve_strategy_config, strategy_choices
 
 
 def parse_args() -> argparse.Namespace:
@@ -33,9 +30,15 @@ def parse_args() -> argparse.Namespace:
         description="Build Phase 5 paper-trading order plan from latest state and rebalance CSV."
     )
     parser.add_argument(
+        "--strategy",
+        choices=strategy_choices(),
+        default=DEFAULT_STRATEGY,
+        help="Named strategy preset for paper_root/signal_name/rebalance_csv defaults.",
+    )
+    parser.add_argument(
         "--paper-root",
         type=Path,
-        default=DEFAULT_PAPER_ROOT,
+        default=None,
         help="Root directory for Phase 5 paper-trading outputs.",
     )
     parser.add_argument(
@@ -47,7 +50,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--signal-name",
         type=str,
-        default="v5_top30_monthly_v4a",
+        default=None,
         help="Signal family name used for rebalance CSV lookup and state metadata.",
     )
     parser.add_argument(
@@ -140,11 +143,17 @@ def prepare_paper_trade(
 def main() -> None:
     """CLI entry point."""
     args = parse_args()
-    rebalance_csv: Path = args.rebalance_csv or (OUTPUT_DIR / f"{args.signal_name}_rebalance.csv")
-
-    result = prepare_paper_trade(
+    strategy_config = resolve_strategy_config(
+        args.strategy,
         paper_root=args.paper_root,
         signal_name=args.signal_name,
+        rebalance_csv=args.rebalance_csv,
+    )
+    rebalance_csv: Path = Path(strategy_config["rebalance_csv"])
+
+    result = prepare_paper_trade(
+        paper_root=Path(strategy_config["paper_root"]),
+        signal_name=str(strategy_config["signal_name"]),
         rebalance_csv=rebalance_csv,
         execution_date=args.execution_date,
         state_path=args.state_path,

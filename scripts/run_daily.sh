@@ -8,8 +8,9 @@
 #    3. 调用 daily_scheduler.py
 #    4. 错误时发送通知 (macOS 原生通知)
 #
-#  使用: ./scripts/run_daily.sh <step>
-#    step = all-close | execute | status
+#  使用: ./scripts/run_daily.sh <step> [strategy]
+#    step = all-close | execute | status | close | dry-run
+#    strategy = monthly | biweekly | both
 # ============================================================
 
 set -euo pipefail
@@ -24,6 +25,7 @@ LOG_DIR="$PROJECT_DIR/logs"
 
 # ---- 参数 ----
 STEP="${1:-status}"
+STRATEGY="${2:-both}"
 
 # ---- 创建日志目录 ----
 mkdir -p "$LOG_DIR"
@@ -31,7 +33,7 @@ mkdir -p "$LOG_DIR"
 # ---- 日期信息 ----
 TODAY=$(date +%Y-%m-%d)
 NOW=$(date +%H:%M:%S)
-LOG_FILE="$LOG_DIR/${TODAY}_${STEP}_shell.log"
+LOG_FILE="$LOG_DIR/${TODAY}_${STEP}_${STRATEGY}_shell.log"
 
 # ---- 日志函数 ----
 log() {
@@ -61,6 +63,7 @@ fi
 # ---- 主执行 ----
 log "=========================================="
 log "开始执行: $STEP"
+log "策略模式: $STRATEGY"
 log "项目目录: $PROJECT_DIR"
 log "Python:   $PYTHON"
 log "=========================================="
@@ -70,19 +73,19 @@ export PATH="$VENV_DIR/bin:$PATH"
 export VIRTUAL_ENV="$VENV_DIR"
 
 # 执行
-if "$PYTHON" "$SCHEDULER" --step "$STEP" 2>&1 | tee -a "$LOG_FILE"; then
+if "$PYTHON" "$SCHEDULER" --step "$STEP" --strategy "$STRATEGY" 2>&1 | tee -a "$LOG_FILE"; then
     log "✅ 执行成功: $STEP"
     
     # 成功通知 (只对关键步骤通知)
     if [ "$STEP" = "all-close" ]; then
-        notify "量化系统 ✅" "收盘处理完成 ($TODAY)"
+        notify "量化系统 ✅" "收盘处理完成 ($TODAY, $STRATEGY)"
     elif [ "$STEP" = "execute" ]; then
-        notify "量化系统 ✅" "开盘执行完成 ($TODAY)"
+        notify "量化系统 ✅" "开盘执行完成 ($TODAY, $STRATEGY)"
     fi
 else
     EXIT_CODE=$?
     log "❌ 执行失败: $STEP (exit code: $EXIT_CODE)"
-    notify "量化系统 ❌" "$STEP 执行失败 (exit: $EXIT_CODE) 请查看日志"
+    notify "量化系统 ❌" "$STEP/$STRATEGY 执行失败 (exit: $EXIT_CODE) 请查看日志"
     exit $EXIT_CODE
 fi
 

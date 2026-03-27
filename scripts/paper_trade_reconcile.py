@@ -19,13 +19,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from scripts.paper_trade_common import (
-    DEFAULT_PAPER_ROOT,
     ensure_paper_dirs,
     load_order_plan_slice,
     load_state,
     now_iso,
     save_state,
 )
+from scripts.paper_trade_config import DEFAULT_STRATEGY, resolve_strategy_config, strategy_choices
 
 
 def parse_args() -> argparse.Namespace:
@@ -33,9 +33,15 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Reconcile plan, fills, positions, and account outputs for Phase 5 paper trading."
     )
-    parser.add_argument("--paper-root", type=Path, default=DEFAULT_PAPER_ROOT)
+    parser.add_argument(
+        "--strategy",
+        choices=strategy_choices(),
+        default=DEFAULT_STRATEGY,
+        help="Named strategy preset for paper_root/signal_name defaults.",
+    )
+    parser.add_argument("--paper-root", type=Path, default=None)
     parser.add_argument("--state-path", type=Path, default=None)
-    parser.add_argument("--signal-name", type=str, default="v5_top30_monthly_v4a")
+    parser.add_argument("--signal-name", type=str, default=None)
     parser.add_argument("--execution-date", type=str, default="")
     parser.add_argument("--order-plan", type=Path, default=None)
     parser.add_argument("--fills", type=Path, default=None)
@@ -464,9 +470,14 @@ def reconcile_paper_trade(
 def main() -> None:
     """CLI entry point."""
     args = parse_args()
-    result = reconcile_paper_trade(
+    strategy_config = resolve_strategy_config(
+        args.strategy,
         paper_root=args.paper_root,
         signal_name=args.signal_name,
+    )
+    result = reconcile_paper_trade(
+        paper_root=Path(strategy_config["paper_root"]),
+        signal_name=str(strategy_config["signal_name"]),
         execution_date=args.execution_date,
         state_path=args.state_path,
         order_plan_path=args.order_plan,

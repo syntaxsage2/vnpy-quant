@@ -13,9 +13,11 @@ from typing import Any
 
 import polars as pl
 
+from scripts.paper_trade_config import DEFAULT_STRATEGY, get_strategy_config
+
 
 ROOT_DIR: Path = Path(__file__).resolve().parents[1]
-DEFAULT_PAPER_ROOT: Path = ROOT_DIR / "research_lab" / "paper_trading"
+DEFAULT_PAPER_ROOT: Path = Path(get_strategy_config(DEFAULT_STRATEGY)["paper_root"])
 STATE_SCHEMA_VERSION: int = 1
 
 
